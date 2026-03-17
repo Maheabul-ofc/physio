@@ -1,0 +1,23 @@
+# Environment — contains secrets, never commit
+.env
+.env.*
+!.env.example
+
+# Compiled binary
+server
+*.exe
+*.out
+
+# Firebase service account — contains private keys
+configs/firebase-service-account.json
+
+# Go build cache
+vendor/
+
+# macOS
+.DS_Store
+
+# IDE
+.idea/
+.vscode/
+*.swp

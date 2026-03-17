@@ -1,0 +1,25 @@
+package domain
+
+import "time"
+
+// TreatmentPlan represents a physiotherapy treatment plan created after a therapist is matched.
+// total_sessions, frequency_interval_days, and end_date are nil until the first extension is approved.
+type TreatmentPlan struct {
+	ID               string
+	BookingRequestID string
+	PatientID        string
+	TherapistID      string
+	TherapyType      string
+
+	// Populated after first extension request is approved
+	TotalSessions         *int
+	SessionsCompleted     int
+	FrequencyIntervalDays *int // gap between sessions: 1=daily, 7=weekly, 14=biweekly, 30=monthly
+	EndDate               *time.Time
+
+	StartDate  time.Time
+	Status     string // ACTIVE / PAUSED / COMPLETED / CANCELLED
+	PausedAt   *time.Time
+	PauseUntil *time.Time
+	CreatedAt  time.Time
+}

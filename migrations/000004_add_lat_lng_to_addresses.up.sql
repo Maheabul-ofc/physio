@@ -1,0 +1,3 @@
+ALTER TABLE patient_saved_addresses
+    ADD COLUMN IF NOT EXISTS lat NUMERIC(10, 7),
+    ADD COLUMN IF NOT EXISTS lng NUMERIC(10, 7);
