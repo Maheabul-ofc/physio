@@ -99,4 +99,6 @@ func RegisterRoutes(r *gin.Engine, deps *Dependencies) {
 			c.JSON(200, gin.H{"id": user.ID, "role": user.Role, "email": user.Email})
 		})
 	}
+
+	// Some more routers
 }
