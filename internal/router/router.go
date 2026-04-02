@@ -20,6 +20,7 @@ type Dependencies struct {
 	PatientHandler       *handler.PatientHandler
 	BookingHandler       *handler.BookingHandler
 	TreatmentPlanHandler *handler.TreatmentPlanHandler
+	TherapistHandler     *handler.TherapistHandler
 	UserRepo             repository.UserRepository
 	AllowedOrigins       string
 }
@@ -88,6 +89,7 @@ func RegisterRoutes(r *gin.Engine, deps *Dependencies) {
 			user := c.MustGet(middleware.UserContextKey).(*domain.User)
 			c.JSON(200, gin.H{"id": user.ID, "role": user.Role, "phone": user.Phone})
 		})
+		therapistGroup.GET("/me/balance", deps.TherapistHandler.GetBalance)
 	}
 
 	// Admin routes
