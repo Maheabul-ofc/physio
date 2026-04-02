@@ -4,26 +4,40 @@ import (
 	"context"
 	"errors"
 
-	"github.com/elvis902/physio-backend/internal/domain"
-	"gorm.io/gorm"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-type therapistRepository struct {
-	db *gorm.DB
+type therapistRepositoryImpl struct {
+	db *pgxpool.Pool
 }
 
-func NewTherapistRepository(db *gorm.DB) TherapistRepository {
-	return &therapistRepository{db: db}
+func NewTherapistRepository(db *pgxpool.Pool) TherapistRepository {
+	return &therapistRepositoryImpl{db: db}
 }
 
-func (r *therapistRepository) GetBalanceByTherapistID(ctx context.Context, therapistID uint64) (*domain.TherapistBalance, error) {
-	var balance domain.TherapistBalance
-	err := r.db.WithContext(ctx).Where("therapist_id = ?", therapistID).First(&balance).Error
+// Method 1: For the Balance API
+func (r *therapistRepositoryImpl) GetBalanceByTherapistID(ctx context.Context, therapistID string) (int64, error) {
+	var balance int64
+	err := r.db.QueryRow(ctx, "SELECT balance FROM therapist_balances WHERE therapist_id = $1", therapistID).Scan(&balance)
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, nil // Return nil balance for not found
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, nil // Return 0 for new therapist
 		}
-		return nil, err
+		return 0, err
 	}
-	return &balance, nil
+	return balance, nil
+}
+
+// Method 2: For the Stats API (Missed Sessions)
+func (r *therapistRepositoryImpl) GetMissedSessionsCount(ctx context.Context, therapistID string) (int, error) {
+	var missedCount int
+	err := r.db.QueryRow(ctx, "SELECT unfulfilled_count FROM therapists WHERE id = $1", therapistID).Scan(&missedCount)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	return missedCount, nil
 }

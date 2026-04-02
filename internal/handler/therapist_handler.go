@@ -2,7 +2,6 @@ package handler
 
 import (
 	"net/http"
-	"strconv"
 
 	"github.com/elvis902/physio-backend/internal/domain"
 	"github.com/elvis902/physio-backend/internal/middleware"
@@ -10,17 +9,20 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-type therapistHandler struct {
+// Capitalized TherapistHandler to export it for the router
+type TherapistHandler struct {
 	svc service.TherapistService
 }
 
-func NewTherapistHandler(svc service.TherapistService) *therapistHandler {
-	return &therapistHandler{
+// Capitalized the return type
+func NewTherapistHandler(svc service.TherapistService) *TherapistHandler {
+	return &TherapistHandler{
 		svc: svc,
 	}
 }
 
-func (h *therapistHandler) GetBalance(c *gin.Context) {
+// Capitalized the receiver
+func (h *TherapistHandler) GetBalance(c *gin.Context) {
 	val, exists := c.Get(middleware.UserContextKey)
 	if !exists {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized: user context not found"})
@@ -33,19 +35,15 @@ func (h *therapistHandler) GetBalance(c *gin.Context) {
 		return
 	}
 
-	// Convert the user.ID (string) to a uint64
-	userID, err := strconv.ParseUint(user.ID, 10, 64)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid user ID format in context"})
-		return
-	}
-
-	// NOW WE PASS 'userID' INSTEAD OF 'user.ID'
-	balance, err := h.svc.GetTherapistBalance(c.Request.Context(), userID)
+	res, err := h.svc.GetTherapistBalance(c.Request.Context(), user.ID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	c.JSON(http.StatusOK, balance)
+	// Convert integer balance to float and use standard lowercase JSON keys
+	c.JSON(http.StatusOK, gin.H{
+		"balance": float64(res.Balance) / 100.0,
+		"status":  res.Status,
+	})
 }

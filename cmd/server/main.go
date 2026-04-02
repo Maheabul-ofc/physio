@@ -40,12 +40,14 @@ func main() {
 	treatmentPlanRepo := repository.NewTreatmentPlanRepository(pool)
 	sessionRepo := repository.NewSessionRepository(pool)
 	extensionRequestRepo := repository.NewExtensionRequestRepository(pool)
+	therapistRepo := repository.NewTherapistRepository(pool)
 
 	// Initialize services
 	authService := service.NewAuthService(userRepo)
 	patientService := service.NewPatientService(userRepo, addressRepo)
 	bookingService := service.NewBookingService(pool, bookingRepo, addressRepo)
 	matchingService := service.NewMatchingService(pool, bookingRepo, treatmentPlanRepo, sessionRepo)
+	therapistService := service.NewTherapistService(therapistRepo)
 	treatmentPlanService := service.NewTreatmentPlanService(treatmentPlanRepo, sessionRepo, userRepo, extensionRequestRepo)
 
 	// Initialize handlers
@@ -54,6 +56,7 @@ func main() {
 	patientHandler := handler.NewPatientHandler(patientService)
 	bookingHandler := handler.NewBookingHandler(bookingService)
 	treatmentPlanHandler := handler.NewTreatmentPlanHandler(treatmentPlanService)
+	therapistHandler := handler.NewTherapistHandler(therapistService)
 
 	r := router.NewRouter(&router.Dependencies{
 		HealthHandler:        healthHandler,
@@ -61,6 +64,7 @@ func main() {
 		PatientHandler:       patientHandler,
 		BookingHandler:       bookingHandler,
 		TreatmentPlanHandler: treatmentPlanHandler,
+		TherapistHandler:     therapistHandler,
 		UserRepo:             userRepo,
 	})
 

@@ -20,9 +20,7 @@ type Dependencies struct {
 	PatientHandler       *handler.PatientHandler
 	BookingHandler       *handler.BookingHandler
 	TreatmentPlanHandler *handler.TreatmentPlanHandler
-	TherapistHandler     interface {
-		GetBalance(c *gin.Context)
-	}
+	TherapistHandler     *handler.TherapistHandler
 	UserRepo             repository.UserRepository
 	AllowedOrigins       string
 }

@@ -2,35 +2,66 @@ package domain
 
 import "time"
 
+// Define custom types for your enums
+type TherapyType string
+type CommissionProfile string
+type TherapistStatus string
+type Availability string
+
+// the actual enum values)
+const (
+	// Therapy Types
+	TherapyTypeBPT TherapyType = "BPT"
+	TherapyTypeMPT TherapyType = "MPT"
+	// we can add more here as we want
+
+	// Commission Profiles
+	CommissionProfileRegular CommissionProfile = "Regular"
+	CommissionProfileGold    CommissionProfile = "Gold"
+
+	// Therapist Statuses
+	StatusPending   TherapistStatus = "PENDING"
+	StatusSubmitted TherapistStatus = "SUBMITTED"
+	StatusApproved  TherapistStatus = "APPROVED"
+	StatusRejected  TherapistStatus = "REJECTED"
+	StatusSuspended TherapistStatus = "SUSPENDED"
+	StatusBlocked   TherapistStatus = "BLOCKED"
+	StatusLowBal    TherapistStatus = "LOW_BAL"
+
+	// Availability
+	AvailabilityActive   Availability = "Active"
+	AvailabilityInactive Availability = "Inactive"
+)
+
 type Therapist struct {
-	ID                uint64    `json:"id" gorm:"primaryKey"`
-	UserID            uint64    `json:"user_id"`
-	Name              string    `json:"name"`
-	Gender            string    `json:"gender"`
-	AddressText       string    `json:"address_text"`
-	Latitude          *float64  `json:"latitude"`
-	Longitude         *float64  `json:"longitude"`
-	Qualification     string    `json:"qualification"`
-	TherapyType       string    `json:"therapy_type"`
-	CommissionProfile string    `json:"commission_profile"`
-	UnfulfilledCount  int       `json:"unfulfilled_count"`
-	ProfilePictureURL *string   `json:"profile_picture_url"`
-	ExperienceYears   int       `json:"experience_years"`
-	Status            string    `json:"status"`
-	RejectReason      *string   `json:"reject_reason"`
-	Availability      string    `json:"availability"`
-	CreatedAt         time.Time `json:"created_at"`
-	UpdatedAt         time.Time `json:"updated_at"`
+	ID                string
+	UserID            string
+	Name              string
+	Gender            string
+	AddressText       string
+	Latitude          *float64
+	Longitude         *float64
+	Qualification     string
+	TherapyType       TherapyType
+	CommissionProfile CommissionProfile
+	UnfulfilledCount  int
+	ProfilePictureURL *string
+	ExperienceYears   int
+	Status            TherapistStatus
+	RejectReason      *string
+	Availability      Availability
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
 }
 
 type TherapistBalance struct {
-	TherapistID uint64    `json:"therapist_id" gorm:"primaryKey"`
-	Balance     float64   `json:"balance" gorm:"type:decimal"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	TherapistID string
+	Balance     int64
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
 
 type BalanceResponse struct {
-	Balance float64 `json:"balance"`
-	Status  string  `json:"status"`
+	Balance int64  `json:"balance"`
+	Status  string `json:"status"`
 }
