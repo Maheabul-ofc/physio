@@ -133,3 +133,27 @@ func (r *treatmentPlanRepositoryImpl) Cancel(ctx context.Context, id, patientID 
 	}
 	return nil
 }
+
+func (r *treatmentPlanRepositoryImpl) GetStats(ctx context.Context, therapistID string) (*domain.TreatmentPlanStats, error) {
+	stats := &domain.TreatmentPlanStats{
+		TherapistID: therapistID,
+	}
+
+	query := `
+		SELECT 
+			(SELECT COUNT(*) FROM treatment_plans WHERE therapist_id = $1 AND status = 'ACTIVE') as active,
+			(SELECT COUNT(*) FROM treatment_plans WHERE therapist_id = $1 AND status = 'COMPLETED') as completed,
+			(SELECT COUNT(*) FROM sessions s JOIN treatment_plans tp ON s.treatment_plan_id = tp.id 
+             WHERE tp.therapist_id = $1 AND s.status = 'MISSED') as missed`
+
+	err := r.db.QueryRow(ctx, query, therapistID).Scan(
+		&stats.ActiveCount,
+		&stats.CompletedCount,
+		&stats.MissedCount,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	return stats, nil
+}

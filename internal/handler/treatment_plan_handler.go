@@ -199,3 +199,22 @@ func (h *TreatmentPlanHandler) CreateExtensionRequest(c *gin.Context) {
 		"createdAt":             result.CreatedAt.Format(time.RFC3339),
 	})
 }
+
+func (h *TreatmentPlanHandler) GetStats(c *gin.Context) {
+	// Retrieve the authenticated user from the middleware context
+	ctxUser, exists := c.Get(middleware.UserContextKey)
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+
+	user := ctxUser.(*domain.User)
+
+	stats, err := h.treatmentPlanService.GetStats(c.Request.Context(), user.ID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch treatment plan stats"})
+		return
+	}
+
+	c.JSON(http.StatusOK, stats)
+}
