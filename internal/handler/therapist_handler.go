@@ -43,7 +43,7 @@ func (h *TherapistHandler) GetBalance(c *gin.Context) {
 
 	// Convert integer balance to float and use standard lowercase JSON keys
 	c.JSON(http.StatusOK, gin.H{
-		"balance": float64(res.Balance) / 100.0,
+		"balance": res.Balance,
 		"status":  res.Status,
 	})
 }

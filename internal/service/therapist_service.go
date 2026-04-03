@@ -5,6 +5,7 @@ import (
 
 	"github.com/elvis902/physio-backend/internal/domain"
 	"github.com/elvis902/physio-backend/internal/repository"
+	"github.com/shopspring/decimal"
 )
 
 type TherapistService interface {
@@ -33,7 +34,7 @@ func (s *therapistService) GetTherapistBalance(ctx context.Context, therapistID 
 	// TODO: The threshold check should not be hardcoded to 0.
 	// It will be some threshold value defined by the admin (e.g., 100).
 	// We need to store this value in a DB table and fetch it here in the future.
-	if balance < 0 {
+	if balance.LessThan(decimal.Zero) {
 		status = string(domain.StatusLowBal)
 	}
 

@@ -1,6 +1,10 @@
 package domain
 
-import "time"
+import (
+	"time"
+
+	"github.com/shopspring/decimal"
+)
 
 // Define custom types for your enums
 type TherapyType string
@@ -56,12 +60,12 @@ type Therapist struct {
 
 type TherapistBalance struct {
 	TherapistID string
-	Balance     int64
+	Balance     decimal.Decimal
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
 }
 
 type BalanceResponse struct {
-	Balance int64  `json:"balance"`
+	Balance decimal.Decimal  `json:"balance"`
 	Status  string `json:"status"`
 }

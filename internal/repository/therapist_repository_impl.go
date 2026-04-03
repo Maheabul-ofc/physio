@@ -6,6 +6,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/shopspring/decimal"
 )
 
 type therapistRepositoryImpl struct {
@@ -17,14 +18,14 @@ func NewTherapistRepository(db *pgxpool.Pool) TherapistRepository {
 }
 
 // Method 1: For the Balance API
-func (r *therapistRepositoryImpl) GetBalanceByTherapistID(ctx context.Context, therapistID string) (int64, error) {
-	var balance int64
+func (r *therapistRepositoryImpl) GetBalanceByTherapistID(ctx context.Context, therapistID string) (decimal.Decimal, error) {
+	var balance decimal.Decimal
 	err := r.db.QueryRow(ctx, "SELECT balance FROM therapist_balances WHERE therapist_id = $1", therapistID).Scan(&balance)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return 0, nil // Return 0 for new therapist
+			return decimal.Zero, nil // Return 0 for new therapist
 		}
-		return 0, err
+		return decimal.Decimal{}, err
 	}
 	return balance, nil
 }
