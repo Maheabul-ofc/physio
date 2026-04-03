@@ -30,6 +30,7 @@ type TreatmentPlanService interface {
 	Resume(ctx context.Context, planID, patientID string) error
 	Cancel(ctx context.Context, planID, patientID string) error
 	CreateExtensionRequest(ctx context.Context, req *domain.ExtensionRequest, patientID string) (*domain.ExtensionRequest, error)
+	GetStats(ctx context.Context, therapistID string) (*domain.TreatmentPlanStats, error)
 }
 
 type treatmentPlanService struct {
@@ -37,6 +38,7 @@ type treatmentPlanService struct {
 	sessionRepo          repository.SessionRepository
 	userRepo             repository.UserRepository
 	extensionRequestRepo repository.ExtensionRequestRepository
+	therapistRepo        repository.TherapistRepository
 }
 
 func NewTreatmentPlanService(
@@ -44,12 +46,14 @@ func NewTreatmentPlanService(
 	sessionRepo repository.SessionRepository,
 	userRepo repository.UserRepository,
 	extensionRequestRepo repository.ExtensionRequestRepository,
+	therapistRepo repository.TherapistRepository,
 ) TreatmentPlanService {
 	return &treatmentPlanService{
 		treatmentPlanRepo:    treatmentPlanRepo,
 		sessionRepo:          sessionRepo,
 		userRepo:             userRepo,
 		extensionRequestRepo: extensionRequestRepo,
+		therapistRepo:        therapistRepo,
 	}
 }
 
@@ -137,4 +141,23 @@ func (s *treatmentPlanService) CreateExtensionRequest(ctx context.Context, req *
 
 	req.Type = "PATIENT_INITIATED"
 	return s.extensionRequestRepo.Create(ctx, req)
+}
+
+// GetStats fetches treatment plan statistics for a therapist.
+func (s *treatmentPlanService) GetStats(ctx context.Context, therapistID string) (*domain.TreatmentPlanStats, error) {
+	active, completed, err := s.treatmentPlanRepo.GetStatsByTherapistID(ctx, therapistID)
+	if err != nil {
+		return nil, err
+	}
+
+	missed, err := s.therapistRepo.GetMissedSessionsCount(ctx, therapistID)
+	if err != nil {
+		return nil, err
+	}
+
+	return &domain.TreatmentPlanStats{
+		ActivePlans:    active,
+		CompletedPlans: completed,
+		MissedSessions: missed,
+	}, nil
 }

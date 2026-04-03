@@ -23,3 +23,9 @@ type TreatmentPlan struct {
 	PauseUntil *time.Time
 	CreatedAt  time.Time
 }
+
+type TreatmentPlanStats struct {
+	ActivePlans    int `json:"activePlans"`
+	CompletedPlans int `json:"completedPlans"`
+	MissedSessions int `json:"missedSessions"`
+}

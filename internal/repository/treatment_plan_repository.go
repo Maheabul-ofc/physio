@@ -17,4 +17,7 @@ type TreatmentPlanRepository interface {
 	Resume(ctx context.Context, id, patientID string) (*domain.TreatmentPlan, error)
 	// Cancel sets status=CANCELLED.
 	Cancel(ctx context.Context, id, patientID string) error
+	// UpdateSchedule adds more sessions and modifies frequency
+	UpdateSchedule(ctx context.Context, planID string, additionalSessions int, frequencyIntervalDays int) error
+	GetStatsByTherapistID(ctx context.Context, therapistID string) (active int, completed int, err error)
 }

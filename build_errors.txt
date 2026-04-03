@@ -1,0 +1,3 @@
+# github.com/elvis902/physio-backend/internal/service
+internal\service\treatment_plan_service.go:33:61: undefined: domain.TreatmentPlanStats
+internal\service\treatment_plan_service.go:49:9: cannot use &treatmentPlanService{ΓÇª} (value of type *treatmentPlanService) as TreatmentPlanService value in return statement: *treatmentPlanService does not implement TreatmentPlanService (missing method GetStats)
