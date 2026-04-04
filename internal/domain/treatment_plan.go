@@ -23,3 +23,11 @@ type TreatmentPlan struct {
 	PauseUntil *time.Time
 	CreatedAt  time.Time
 }
+
+// TreatmentPlanStats holds the aggregate numbers for the therapist dashboard.
+type TreatmentPlanStats struct {
+	TherapistID    string `json:"therapistId"`
+	ActiveCount    int    `json:"activeCount"`
+	CompletedCount int    `json:"completedCount"`
+	MissedCount    int    `json:"missedCount"`
+}
