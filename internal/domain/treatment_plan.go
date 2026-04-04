@@ -24,8 +24,10 @@ type TreatmentPlan struct {
 	CreatedAt  time.Time
 }
 
+// TreatmentPlanStats holds the aggregate numbers for the therapist dashboard.
 type TreatmentPlanStats struct {
-	ActivePlans    int `json:"activePlans"`
-	CompletedPlans int `json:"completedPlans"`
-	MissedSessions int `json:"missedSessions"`
+	TherapistID    string `json:"therapistId"`
+	ActiveCount    int    `json:"activeCount"`
+	CompletedCount int    `json:"completedCount"`
+	MissedCount    int    `json:"missedCount"`
 }

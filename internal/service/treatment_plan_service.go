@@ -143,21 +143,26 @@ func (s *treatmentPlanService) CreateExtensionRequest(ctx context.Context, req *
 	return s.extensionRequestRepo.Create(ctx, req)
 }
 
-// GetStats fetches treatment plan statistics for a therapist.
 func (s *treatmentPlanService) GetStats(ctx context.Context, therapistID string) (*domain.TreatmentPlanStats, error) {
-	active, completed, err := s.treatmentPlanRepo.GetStatsByTherapistID(ctx, therapistID)
-	if err != nil {
-		return nil, err
-	}
-
-	missed, err := s.therapistRepo.GetMissedSessionsCount(ctx, therapistID)
-	if err != nil {
-		return nil, err
-	}
-
-	return &domain.TreatmentPlanStats{
-		ActivePlans:    active,
-		CompletedPlans: completed,
-		MissedSessions: missed,
-	}, nil
+	// Business logic can be added here later if needed (e.g., verifying therapist status)
+	return s.treatmentPlanRepo.GetStats(ctx, therapistID)
 }
+
+// GetStats fetches treatment plan statistics for a therapist.
+// func (s *treatmentPlanService) GetStats(ctx context.Context, therapistID string) (*domain.TreatmentPlanStats, error) {
+// 	active, completed, err := s.treatmentPlanRepo.GetStatsByTherapistID(ctx, therapistID)
+// 	if err != nil {
+// 		return nil, err
+// 	}
+
+// 	missed, err := s.therapistRepo.GetMissedSessionsCount(ctx, therapistID)
+// 	if err != nil {
+// 		return nil, err
+// 	}
+
+// 	return &domain.TreatmentPlanStats{
+// 		ActivePlans:    active,
+// 		CompletedPlans: completed,
+// 		MissedSessions: missed,
+// 	}, nil
+// }
