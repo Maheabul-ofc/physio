@@ -23,3 +23,12 @@ type TreatmentPlan struct {
 	PauseUntil *time.Time
 	CreatedAt  time.Time
 }
+
+// ActiveTreatmentPlanDTO represents a lightweight view of an active plan for the therapist dashboard.
+type ActiveTreatmentPlanDTO struct {
+	PlanID            string `json:"planId"`
+	PatientName       string `json:"patientName"`
+	TherapyType       string `json:"therapyType"`
+	TotalSessions     *int   `json:"totalSessions"`
+	SessionsCompleted int    `json:"sessionsCompleted"`
+}

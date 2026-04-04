@@ -17,4 +17,6 @@ type TreatmentPlanRepository interface {
 	Resume(ctx context.Context, id, patientID string) (*domain.TreatmentPlan, error)
 	// Cancel sets status=CANCELLED.
 	Cancel(ctx context.Context, id, patientID string) error
+
+	GetActivePlansByTherapistID(ctx context.Context, therapistID string) ([]*domain.ActiveTreatmentPlanDTO, error)
 }

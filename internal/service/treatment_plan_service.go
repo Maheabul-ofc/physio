@@ -30,6 +30,8 @@ type TreatmentPlanService interface {
 	Resume(ctx context.Context, planID, patientID string) error
 	Cancel(ctx context.Context, planID, patientID string) error
 	CreateExtensionRequest(ctx context.Context, req *domain.ExtensionRequest, patientID string) (*domain.ExtensionRequest, error)
+
+	GetActivePlans(ctx context.Context, therapistID string) ([]*domain.ActiveTreatmentPlanDTO, error)
 }
 
 type treatmentPlanService struct {
@@ -137,4 +139,9 @@ func (s *treatmentPlanService) CreateExtensionRequest(ctx context.Context, req *
 
 	req.Type = "PATIENT_INITIATED"
 	return s.extensionRequestRepo.Create(ctx, req)
+}
+
+// GetActivePlans retrieves a list of active treatment plans for the therapist dashboard.
+func (s *treatmentPlanService) GetActivePlans(ctx context.Context, therapistID string) ([]*domain.ActiveTreatmentPlanDTO, error) {
+	return s.treatmentPlanRepo.GetActivePlansByTherapistID(ctx, therapistID)
 }

@@ -133,3 +133,45 @@ func (r *treatmentPlanRepositoryImpl) Cancel(ctx context.Context, id, patientID 
 	}
 	return nil
 }
+
+// GetActivePlansByTherapistID fetches lightweight details of active plans and joins the users table to get the patient name.
+func (r *treatmentPlanRepositoryImpl) GetActivePlansByTherapistID(ctx context.Context, therapistID string) ([]*domain.ActiveTreatmentPlanDTO, error) {
+	query := `
+		SELECT tp.id, COALESCE(u.name, 'Unknown Patient'), tp.therapy_type, tp.total_sessions, tp.sessions_completed
+		FROM treatment_plans tp
+		JOIN users u ON tp.patient_id = u.id
+		WHERE tp.therapist_id = $1 AND tp.status = 'ACTIVE'
+		ORDER BY tp.created_at DESC`
+
+	rows, err := r.db.Query(ctx, query, therapistID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var plans []*domain.ActiveTreatmentPlanDTO
+	for rows.Next() {
+		var p domain.ActiveTreatmentPlanDTO
+		if err := rows.Scan(
+			&p.PlanID,
+			&p.PatientName,
+			&p.TherapyType,
+			&p.TotalSessions,
+			&p.SessionsCompleted,
+		); err != nil {
+			return nil, err
+		}
+		plans = append(plans, &p)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	// Return an empty array instead of null if there are no active plans
+	if plans == nil {
+		plans = []*domain.ActiveTreatmentPlanDTO{}
+	}
+
+	return plans, nil
+}
