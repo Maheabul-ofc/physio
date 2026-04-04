@@ -48,7 +48,7 @@ func main() {
 	bookingService := service.NewBookingService(pool, bookingRepo, addressRepo)
 	matchingService := service.NewMatchingService(pool, bookingRepo, treatmentPlanRepo, sessionRepo)
 	therapistService := service.NewTherapistService(therapistRepo)
-	treatmentPlanService := service.NewTreatmentPlanService(treatmentPlanRepo, sessionRepo, userRepo, extensionRequestRepo)
+	treatmentPlanService := service.NewTreatmentPlanService(treatmentPlanRepo, sessionRepo, userRepo, extensionRequestRepo, therapistRepo)
 
 	// Initialize handlers
 	healthHandler := handler.NewHealthHandler(pool)

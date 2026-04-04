@@ -134,44 +134,52 @@ func (r *treatmentPlanRepositoryImpl) Cancel(ctx context.Context, id, patientID 
 	return nil
 }
 
-// GetActivePlansByTherapistID fetches lightweight details of active plans and joins the users table to get the patient name.
-func (r *treatmentPlanRepositoryImpl) GetActivePlansByTherapistID(ctx context.Context, therapistID string) ([]*domain.ActiveTreatmentPlanDTO, error) {
-	query := `
-		SELECT tp.id, COALESCE(u.name, 'Unknown Patient'), tp.therapy_type, tp.total_sessions, tp.sessions_completed
-		FROM treatment_plans tp
-		JOIN users u ON tp.patient_id = u.id
-		WHERE tp.therapist_id = $1 AND tp.status = 'ACTIVE'
-		ORDER BY tp.created_at DESC`
+func (r *treatmentPlanRepositoryImpl) GetStats(ctx context.Context, therapistID string) (*domain.TreatmentPlanStats, error) {
+	stats := &domain.TreatmentPlanStats{
+		TherapistID: therapistID,
+	}
 
-	rows, err := r.db.Query(ctx, query, therapistID)
+	query := `
+		SELECT 
+			(SELECT COUNT(*) FROM treatment_plans WHERE therapist_id = $1 AND status = 'ACTIVE') as active,
+			(SELECT COUNT(*) FROM treatment_plans WHERE therapist_id = $1 AND status = 'COMPLETED') as completed,
+			(SELECT COUNT(*) FROM sessions s JOIN treatment_plans tp ON s.treatment_plan_id = tp.id 
+             WHERE tp.therapist_id = $1 AND s.status = 'MISSED') as missed`
+
+	err := r.db.QueryRow(ctx, query, therapistID).Scan(
+		&stats.ActiveCount,
+		&stats.CompletedCount,
+		&stats.MissedCount,
+	)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 
-	var plans []*domain.ActiveTreatmentPlanDTO
-	for rows.Next() {
-		var p domain.ActiveTreatmentPlanDTO
-		if err := rows.Scan(
-			&p.PlanID,
-			&p.PatientName,
-			&p.TherapyType,
-			&p.TotalSessions,
-			&p.SessionsCompleted,
-		); err != nil {
-			return nil, err
-		}
-		plans = append(plans, &p)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	// Return an empty array instead of null if there are no active plans
-	if plans == nil {
-		plans = []*domain.ActiveTreatmentPlanDTO{}
-	}
-
-	return plans, nil
+	return stats, nil
 }
+func (r *treatmentPlanRepositoryImpl) UpdateSchedule(ctx context.Context, planID string, additionalSessions int, frequencyIntervalDays int) error {
+	// COALESCE safely treats a NULL total_sessions as 0 so we can do math on it
+	query := `
+		UPDATE treatment_plans
+		SET total_sessions = COALESCE(total_sessions, 0) + $2,
+		    frequency_interval_days = $3
+		WHERE id = $1
+	`
+
+	_, err := r.db.Exec(ctx, query, planID, additionalSessions, frequencyIntervalDays)
+	return err
+}
+
+// func (r *treatmentPlanRepositoryImpl) GetStatsByTherapistID(ctx context.Context, therapistID string) (int, int, error) {
+// 	query := `
+// 		SELECT
+// 			COUNT(CASE WHEN status = 'ACTIVE' THEN 1 END) AS active_plans,
+// 			COUNT(CASE WHEN status = 'COMPLETED' THEN 1 END) AS completed_plans
+// 		FROM treatment_plans
+// 		WHERE therapist_id = $1
+// 	`
+// 	var active int
+// 	var completed int
+// 	err := r.db.QueryRow(ctx, query, therapistID).Scan(&active, &completed)
+// 	return active, completed, err
+// }

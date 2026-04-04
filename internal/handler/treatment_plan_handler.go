@@ -200,6 +200,28 @@ func (h *TreatmentPlanHandler) CreateExtensionRequest(c *gin.Context) {
 	})
 }
 
+// GetStats handles the request to fetch treatment plan statistics for a therapist.
+func (h *TreatmentPlanHandler) GetStats(c *gin.Context) {
+	// Safely retrieve the authenticated user from the middleware context
+	ctxUser, exists := c.Get(middleware.UserContextKey)
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+
+	user := ctxUser.(*domain.User)
+
+	// Call the service layer (using the correct method name we defined)
+	stats, err := h.treatmentPlanService.GetStats(c.Request.Context(), user.ID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch treatment plan stats"})
+		return
+	}
+
+	// Return the lightweight JSON
+	c.JSON(http.StatusOK, stats)
+}
+
 // GetActivePlans handles GET /api/therapist/treatment-plans/active
 func (h *TreatmentPlanHandler) GetActivePlans(c *gin.Context) {
 	// Safely retrieve the authenticated user from the middleware context
