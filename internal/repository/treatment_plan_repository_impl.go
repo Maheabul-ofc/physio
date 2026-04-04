@@ -157,3 +157,29 @@ func (r *treatmentPlanRepositoryImpl) GetStats(ctx context.Context, therapistID 
 
 	return stats, nil
 }
+func (r *treatmentPlanRepositoryImpl) UpdateSchedule(ctx context.Context, planID string, additionalSessions int, frequencyIntervalDays int) error {
+	// COALESCE safely treats a NULL total_sessions as 0 so we can do math on it
+	query := `
+		UPDATE treatment_plans
+		SET total_sessions = COALESCE(total_sessions, 0) + $2,
+		    frequency_interval_days = $3
+		WHERE id = $1
+	`
+
+	_, err := r.db.Exec(ctx, query, planID, additionalSessions, frequencyIntervalDays)
+	return err
+}
+
+// func (r *treatmentPlanRepositoryImpl) GetStatsByTherapistID(ctx context.Context, therapistID string) (int, int, error) {
+// 	query := `
+// 		SELECT
+// 			COUNT(CASE WHEN status = 'ACTIVE' THEN 1 END) AS active_plans,
+// 			COUNT(CASE WHEN status = 'COMPLETED' THEN 1 END) AS completed_plans
+// 		FROM treatment_plans
+// 		WHERE therapist_id = $1
+// 	`
+// 	var active int
+// 	var completed int
+// 	err := r.db.QueryRow(ctx, query, therapistID).Scan(&active, &completed)
+// 	return active, completed, err
+// }

@@ -27,3 +27,9 @@ type ExtensionRequest struct {
 
 	CreatedAt time.Time
 }
+
+// RespondExtensionRequestDTO defines the expected JSON payload when a therapist responds.
+type RespondExtensionRequestDTO struct {
+	Status       string  `json:"status" binding:"required,oneof=APPROVED DENIED"`
+	DenialReason *string `json:"denialReason,omitempty"`
+}

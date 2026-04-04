@@ -15,14 +15,15 @@ import (
 // Dependencies holds all handlers and shared dependencies for the router.
 // Add new handlers here as the app grows — no function signature changes needed.
 type Dependencies struct {
-	HealthHandler        *handler.HealthHandler
-	AuthHandler          *handler.AuthHandler
-	PatientHandler       *handler.PatientHandler
-	BookingHandler       *handler.BookingHandler
-	TreatmentPlanHandler *handler.TreatmentPlanHandler
-	TherapistHandler     *handler.TherapistHandler
-	UserRepo             repository.UserRepository
-	AllowedOrigins       string
+	HealthHandler           *handler.HealthHandler
+	AuthHandler             *handler.AuthHandler
+	PatientHandler          *handler.PatientHandler
+	BookingHandler          *handler.BookingHandler
+	TreatmentPlanHandler    *handler.TreatmentPlanHandler
+	TherapistHandler        *handler.TherapistHandler
+	UserRepo                repository.UserRepository
+	AllowedOrigins          string
+	ExtensionRequestHandler *handler.ExtensionRequestHandler
 }
 
 func NewRouter(deps *Dependencies) *gin.Engine {
@@ -91,6 +92,7 @@ func RegisterRoutes(r *gin.Engine, deps *Dependencies) {
 		})
 		therapistGroup.GET("/me/balance", deps.TherapistHandler.GetBalance)
 		therapistGroup.GET("/treatment-plans/stats", deps.TreatmentPlanHandler.GetStats)
+		therapistGroup.POST("/extension-requests/:id/respond", deps.ExtensionRequestHandler.RespondToRequest)
 	}
 
 	// Admin routes
