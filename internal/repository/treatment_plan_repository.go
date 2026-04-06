@@ -22,4 +22,5 @@ type TreatmentPlanRepository interface {
 	// UpdateSchedule adds more sessions and modifies frequency
 	UpdateSchedule(ctx context.Context, planID string, additionalSessions int, frequencyIntervalDays int) error
 	// GetStatsByTherapistID(ctx context.Context, therapistID string) (active int, completed int, err error)
+	GetActivePlansByTherapistID(ctx context.Context, therapistID string) ([]*domain.ActiveTreatmentPlanDTO, error)
 }
