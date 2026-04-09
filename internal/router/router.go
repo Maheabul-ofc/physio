@@ -93,6 +93,7 @@ func RegisterRoutes(r *gin.Engine, deps *Dependencies) {
 		therapistGroup.GET("/me/balance", deps.TherapistHandler.GetBalance)
 		therapistGroup.GET("/treatment-plans/stats", deps.TreatmentPlanHandler.GetStats)
 		therapistGroup.POST("/extension-requests/:id/respond", deps.ExtensionRequestHandler.RespondToRequest)
+		therapistGroup.GET("/treatment-plans/active", deps.TreatmentPlanHandler.GetActivePlans)
 	}
 
 	// Admin routes
