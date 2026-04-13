@@ -41,6 +41,7 @@ func main() {
 	sessionRepo := repository.NewSessionRepository(pool)
 	extensionRequestRepo := repository.NewExtensionRequestRepository(pool)
 	therapistRepo := repository.NewTherapistRepository(pool)
+	grievanceRepo := repository.NewGrievanceRepository(pool)
 
 	// Initialize services
 	authService := service.NewAuthService(userRepo)
@@ -49,6 +50,8 @@ func main() {
 	matchingService := service.NewMatchingService(pool, bookingRepo, treatmentPlanRepo, sessionRepo)
 	therapistService := service.NewTherapistService(therapistRepo)
 	treatmentPlanService := service.NewTreatmentPlanService(treatmentPlanRepo, sessionRepo, userRepo, extensionRequestRepo, therapistRepo)
+	grievanceService := service.NewGrievanceService(grievanceRepo)
+	extensionRequestService := service.NewExtensionRequestService(extensionRequestRepo, treatmentPlanRepo)
 
 	// Initialize handlers
 	healthHandler := handler.NewHealthHandler(pool)
@@ -57,15 +60,19 @@ func main() {
 	bookingHandler := handler.NewBookingHandler(bookingService)
 	treatmentPlanHandler := handler.NewTreatmentPlanHandler(treatmentPlanService)
 	therapistHandler := handler.NewTherapistHandler(therapistService)
+	grievanceHandler := handler.NewGrievanceHandler(grievanceService)
+	extensionRequestHandler := handler.NewExtensionRequestHandler(extensionRequestService)
 
 	r := router.NewRouter(&router.Dependencies{
-		HealthHandler:        healthHandler,
-		AuthHandler:          authHandler,
-		PatientHandler:       patientHandler,
-		BookingHandler:       bookingHandler,
-		TreatmentPlanHandler: treatmentPlanHandler,
-		TherapistHandler:     therapistHandler,
-		UserRepo:             userRepo,
+		HealthHandler:           healthHandler,
+		AuthHandler:             authHandler,
+		PatientHandler:          patientHandler,
+		BookingHandler:          bookingHandler,
+		TreatmentPlanHandler:    treatmentPlanHandler,
+		TherapistHandler:        therapistHandler,
+		GrievanceHandler:        grievanceHandler,
+		ExtensionRequestHandler: extensionRequestHandler,
+		UserRepo:                userRepo,
 	})
 
 	srv := &http.Server{
