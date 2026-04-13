@@ -221,3 +221,24 @@ func (h *TreatmentPlanHandler) GetStats(c *gin.Context) {
 	// Return the lightweight JSON
 	c.JSON(http.StatusOK, stats)
 }
+
+// GetActivePlans handles GET /api/therapist/treatment-plans/active
+func (h *TreatmentPlanHandler) GetActivePlans(c *gin.Context) {
+	// Safely retrieve the authenticated user from the middleware context
+	ctxUser, exists := c.Get(middleware.UserContextKey)
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	user := ctxUser.(*domain.User)
+
+	// Call the Service layer
+	plans, err := h.treatmentPlanService.GetActivePlans(c.Request.Context(), user.ID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch active treatment plans"})
+		return
+	}
+
+	// Return the array as JSON
+	c.JSON(http.StatusOK, plans)
+}
