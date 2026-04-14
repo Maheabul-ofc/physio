@@ -10,6 +10,7 @@ import (
 
 type GrievanceService interface {
 	CreateGrievance(ctx context.Context, grievance *domain.Grievance) (*domain.Grievance, error)
+	GetGrievances(ctx context.Context, therapistID string, status string) ([]*domain.Grievance, error)
 }
 
 type grievanceService struct {
@@ -34,4 +35,8 @@ func (s *grievanceService) CreateGrievance(ctx context.Context, grievance *domai
 	grievance.Status = domain.GrievanceStatusOpen
 
 	return s.repo.Create(ctx, grievance)
+}
+
+func (s *grievanceService) GetGrievances(ctx context.Context, therapistID string, status string) ([]*domain.Grievance, error) {
+	return s.repo.FindAll(ctx, therapistID, status)
 }
