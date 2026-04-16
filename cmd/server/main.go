@@ -16,6 +16,7 @@ import (
 	"github.com/elvis902/physio-backend/internal/repository"
 	"github.com/elvis902/physio-backend/internal/router"
 	"github.com/elvis902/physio-backend/internal/service"
+	"github.com/elvis902/physio-backend/internal/storage"
 	"github.com/elvis902/physio-backend/internal/worker"
 )
 
@@ -42,6 +43,7 @@ func main() {
 	extensionRequestRepo := repository.NewExtensionRequestRepository(pool)
 	therapistRepo := repository.NewTherapistRepository(pool)
 	grievanceRepo := repository.NewGrievanceRepository(pool)
+	documentRepo := repository.NewDocumentRepository(pool)
 
 	// Initialize services
 	authService := service.NewAuthService(userRepo)
@@ -52,6 +54,7 @@ func main() {
 	treatmentPlanService := service.NewTreatmentPlanService(treatmentPlanRepo, sessionRepo, userRepo, extensionRequestRepo, therapistRepo)
 	grievanceService := service.NewGrievanceService(grievanceRepo)
 	extensionRequestService := service.NewExtensionRequestService(extensionRequestRepo, treatmentPlanRepo)
+	documentService := service.NewDocumentService(documentRepo, storage.NewLocalStorage())
 
 	// Initialize handlers
 	healthHandler := handler.NewHealthHandler(pool)
@@ -62,6 +65,7 @@ func main() {
 	therapistHandler := handler.NewTherapistHandler(therapistService)
 	grievanceHandler := handler.NewGrievanceHandler(grievanceService)
 	extensionRequestHandler := handler.NewExtensionRequestHandler(extensionRequestService)
+	documentHandler := handler.NewDocumentHandler(documentService)
 
 	r := router.NewRouter(&router.Dependencies{
 		HealthHandler:           healthHandler,
@@ -72,6 +76,7 @@ func main() {
 		TherapistHandler:        therapistHandler,
 		GrievanceHandler:        grievanceHandler,
 		ExtensionRequestHandler: extensionRequestHandler,
+		DocumentHandler:         documentHandler,
 		UserRepo:                userRepo,
 	})
 

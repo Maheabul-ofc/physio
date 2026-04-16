@@ -25,6 +25,7 @@ type Dependencies struct {
 	AllowedOrigins          string
 	ExtensionRequestHandler *handler.ExtensionRequestHandler
 	GrievanceHandler        *handler.GrievanceHandler
+	DocumentHandler         *handler.DocumentHandler
 }
 
 func NewRouter(deps *Dependencies) *gin.Engine {
@@ -97,6 +98,7 @@ func RegisterRoutes(r *gin.Engine, deps *Dependencies) {
 		therapistGroup.GET("/treatment-plans/active", deps.TreatmentPlanHandler.GetActivePlans)
 		therapistGroup.GET("/grievances", deps.GrievanceHandler.List)
 		therapistGroup.POST("/grievances", deps.GrievanceHandler.Create)
+		therapistGroup.POST("/documents", deps.DocumentHandler.Upload)
 	}
 
 	// Admin routes
