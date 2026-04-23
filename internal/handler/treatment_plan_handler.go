@@ -7,7 +7,7 @@ import (
 	"github.com/elvis902/physio-backend/internal/domain"
 	"github.com/elvis902/physio-backend/internal/middleware"
 	"github.com/elvis902/physio-backend/internal/service"
-	"github.com/gin-gonic/gin"
+	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -19,18 +19,18 @@ func NewTreatmentPlanHandler(treatmentPlanService service.TreatmentPlanService) 
 	return &TreatmentPlanHandler{treatmentPlanService: treatmentPlanService}
 }
 
-// GetTreatmentPlan handles GET /api/patient/treatment-plans/:id
-func (h *TreatmentPlanHandler) GetTreatmentPlan(c *gin.Context) {
-	ctxUser := c.MustGet(middleware.UserContextKey).(*domain.User)
-	planID := c.Param("id")
+// GetTreatmentPlan handles GET /api/patient/treatment-plans/{id}
+func (h *TreatmentPlanHandler) GetTreatmentPlan(w http.ResponseWriter, r *http.Request) {
+	ctxUser := r.Context().Value(middleware.UserContextKey).(*domain.User)
+	planID := chi.URLParam(r, "id")
 
-	result, err := h.treatmentPlanService.GetTreatmentPlan(c.Request.Context(), planID, ctxUser.ID)
+	result, err := h.treatmentPlanService.GetTreatmentPlan(r.Context(), planID, ctxUser.ID)
 	if err != nil {
 		if err == pgx.ErrNoRows {
-			c.JSON(http.StatusNotFound, gin.H{"error": "treatment plan not found"})
+			writeJSON(w, http.StatusNotFound, H{"error": "treatment plan not found"})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch treatment plan"})
+		writeJSON(w, http.StatusInternalServerError, H{"error": "failed to fetch treatment plan"})
 		return
 	}
 
@@ -81,11 +81,11 @@ func (h *TreatmentPlanHandler) GetTreatmentPlan(c *gin.Context) {
 		pauseUntil = &t
 	}
 
-	c.JSON(http.StatusOK, gin.H{
+	writeJSON(w, http.StatusOK, H{
 		"id":          p.ID,
 		"status":      p.Status,
 		"therapyType": p.TherapyType,
-		"therapist": gin.H{
+		"therapist": H{
 			"id":            result.Therapist.ID,
 			"name":          result.Therapist.Name,
 			"profilePicUrl": result.Therapist.ProfilePicURL,
@@ -101,76 +101,81 @@ func (h *TreatmentPlanHandler) GetTreatmentPlan(c *gin.Context) {
 	})
 }
 
-// PauseTreatmentPlan handles POST /api/patient/treatment-plans/:id/pause
-func (h *TreatmentPlanHandler) PauseTreatmentPlan(c *gin.Context) {
-	ctxUser := c.MustGet(middleware.UserContextKey).(*domain.User)
-	planID := c.Param("id")
+// PauseTreatmentPlan handles POST /api/patient/treatment-plans/{id}/pause
+func (h *TreatmentPlanHandler) PauseTreatmentPlan(w http.ResponseWriter, r *http.Request) {
+	ctxUser := r.Context().Value(middleware.UserContextKey).(*domain.User)
+	planID := chi.URLParam(r, "id")
 
 	var body struct {
 		PauseUntil *string `json:"pauseUntil"` // optional, RFC3339
 	}
-	_ = c.ShouldBindJSON(&body)
+	_ = decodeJSON(r, &body)
 
 	var pauseUntil *time.Time
 	if body.PauseUntil != nil {
 		t, err := time.Parse(time.RFC3339, *body.PauseUntil)
 		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "pauseUntil must be RFC3339 format"})
+			writeJSON(w, http.StatusBadRequest, H{"error": "pauseUntil must be RFC3339 format"})
 			return
 		}
 		pauseUntil = &t
 	}
 
-	if err := h.treatmentPlanService.Pause(c.Request.Context(), planID, ctxUser.ID, pauseUntil); err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	if err := h.treatmentPlanService.Pause(r.Context(), planID, ctxUser.ID, pauseUntil); err != nil {
+		writeJSON(w, http.StatusConflict, H{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"message": "treatment plan paused"})
+	writeJSON(w, http.StatusOK, H{"message": "treatment plan paused"})
 }
 
-// ResumeTreatmentPlan handles POST /api/patient/treatment-plans/:id/resume
-func (h *TreatmentPlanHandler) ResumeTreatmentPlan(c *gin.Context) {
-	ctxUser := c.MustGet(middleware.UserContextKey).(*domain.User)
-	planID := c.Param("id")
+// ResumeTreatmentPlan handles POST /api/patient/treatment-plans/{id}/resume
+func (h *TreatmentPlanHandler) ResumeTreatmentPlan(w http.ResponseWriter, r *http.Request) {
+	ctxUser := r.Context().Value(middleware.UserContextKey).(*domain.User)
+	planID := chi.URLParam(r, "id")
 
-	if err := h.treatmentPlanService.Resume(c.Request.Context(), planID, ctxUser.ID); err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	if err := h.treatmentPlanService.Resume(r.Context(), planID, ctxUser.ID); err != nil {
+		writeJSON(w, http.StatusConflict, H{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"message": "treatment plan resumed"})
+	writeJSON(w, http.StatusOK, H{"message": "treatment plan resumed"})
 }
 
-// CancelTreatmentPlan handles POST /api/patient/treatment-plans/:id/cancel
-func (h *TreatmentPlanHandler) CancelTreatmentPlan(c *gin.Context) {
-	ctxUser := c.MustGet(middleware.UserContextKey).(*domain.User)
-	planID := c.Param("id")
+// CancelTreatmentPlan handles POST /api/patient/treatment-plans/{id}/cancel
+func (h *TreatmentPlanHandler) CancelTreatmentPlan(w http.ResponseWriter, r *http.Request) {
+	ctxUser := r.Context().Value(middleware.UserContextKey).(*domain.User)
+	planID := chi.URLParam(r, "id")
 
-	if err := h.treatmentPlanService.Cancel(c.Request.Context(), planID, ctxUser.ID); err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	if err := h.treatmentPlanService.Cancel(r.Context(), planID, ctxUser.ID); err != nil {
+		writeJSON(w, http.StatusConflict, H{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"message": "treatment plan cancelled"})
+	writeJSON(w, http.StatusOK, H{"message": "treatment plan cancelled"})
 }
 
-// CreateExtensionRequest handles POST /api/patient/treatment-plans/:id/extension-request
-func (h *TreatmentPlanHandler) CreateExtensionRequest(c *gin.Context) {
-	ctxUser := c.MustGet(middleware.UserContextKey).(*domain.User)
-	planID := c.Param("id")
+// CreateExtensionRequest handles POST /api/patient/treatment-plans/{id}/extension-request
+func (h *TreatmentPlanHandler) CreateExtensionRequest(w http.ResponseWriter, r *http.Request) {
+	ctxUser := r.Context().Value(middleware.UserContextKey).(*domain.User)
+	planID := chi.URLParam(r, "id")
 
 	var body struct {
-		RequestedSessions     int     `json:"requestedSessions" binding:"required,min=1"`
-		FrequencyIntervalDays int     `json:"frequencyIntervalDays" binding:"required,min=1"`
-		FirstSessionStartDate string  `json:"firstSessionStartDate" binding:"required"`
+		RequestedSessions     int     `json:"requestedSessions"`
+		FrequencyIntervalDays int     `json:"frequencyIntervalDays"`
+		FirstSessionStartDate string  `json:"firstSessionStartDate"`
 		Reason                *string `json:"reason"`
 	}
-	if err := c.ShouldBindJSON(&body); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+	if err := decodeJSON(r, &body); err != nil {
+		writeJSON(w, http.StatusBadRequest, H{"error": err.Error()})
+		return
+	}
+
+	if body.RequestedSessions < 1 || body.FrequencyIntervalDays < 1 || body.FirstSessionStartDate == "" {
+		writeJSON(w, http.StatusBadRequest, H{"error": "requestedSessions, frequencyIntervalDays, and firstSessionStartDate are required"})
 		return
 	}
 
 	startDate, err := time.Parse("2006-01-02", body.FirstSessionStartDate)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "firstSessionStartDate must be YYYY-MM-DD"})
+		writeJSON(w, http.StatusBadRequest, H{"error": "firstSessionStartDate must be YYYY-MM-DD"})
 		return
 	}
 
@@ -182,13 +187,13 @@ func (h *TreatmentPlanHandler) CreateExtensionRequest(c *gin.Context) {
 		Reason:                body.Reason,
 	}
 
-	result, err := h.treatmentPlanService.CreateExtensionRequest(c.Request.Context(), req, ctxUser.ID)
+	result, err := h.treatmentPlanService.CreateExtensionRequest(r.Context(), req, ctxUser.ID)
 	if err != nil {
-		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
+		writeJSON(w, http.StatusUnprocessableEntity, H{"error": err.Error()})
 		return
 	}
 
-	c.JSON(http.StatusCreated, gin.H{
+	writeJSON(w, http.StatusCreated, H{
 		"id":                    result.ID,
 		"treatmentPlanId":       result.TreatmentPlanID,
 		"status":                result.Status,
@@ -201,44 +206,35 @@ func (h *TreatmentPlanHandler) CreateExtensionRequest(c *gin.Context) {
 }
 
 // GetStats handles the request to fetch treatment plan statistics for a therapist.
-func (h *TreatmentPlanHandler) GetStats(c *gin.Context) {
-	// Safely retrieve the authenticated user from the middleware context
-	ctxUser, exists := c.Get(middleware.UserContextKey)
-	if !exists {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+func (h *TreatmentPlanHandler) GetStats(w http.ResponseWriter, r *http.Request) {
+	user, ok := r.Context().Value(middleware.UserContextKey).(*domain.User)
+	if !ok || user == nil {
+		writeJSON(w, http.StatusUnauthorized, H{"error": "unauthorized"})
 		return
 	}
 
-	user := ctxUser.(*domain.User)
-
-	// Call the service layer (using the correct method name we defined)
-	stats, err := h.treatmentPlanService.GetStats(c.Request.Context(), user.ID)
+	stats, err := h.treatmentPlanService.GetStats(r.Context(), user.ID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch treatment plan stats"})
+		writeJSON(w, http.StatusInternalServerError, H{"error": "failed to fetch treatment plan stats"})
 		return
 	}
 
-	// Return the lightweight JSON
-	c.JSON(http.StatusOK, stats)
+	writeJSON(w, http.StatusOK, stats)
 }
 
 // GetActivePlans handles GET /api/therapist/treatment-plans/active
-func (h *TreatmentPlanHandler) GetActivePlans(c *gin.Context) {
-	// Safely retrieve the authenticated user from the middleware context
-	ctxUser, exists := c.Get(middleware.UserContextKey)
-	if !exists {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+func (h *TreatmentPlanHandler) GetActivePlans(w http.ResponseWriter, r *http.Request) {
+	user, ok := r.Context().Value(middleware.UserContextKey).(*domain.User)
+	if !ok || user == nil {
+		writeJSON(w, http.StatusUnauthorized, H{"error": "unauthorized"})
 		return
 	}
-	user := ctxUser.(*domain.User)
 
-	// Call the Service layer
-	plans, err := h.treatmentPlanService.GetActivePlans(c.Request.Context(), user.ID)
+	plans, err := h.treatmentPlanService.GetActivePlans(r.Context(), user.ID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch active treatment plans"})
+		writeJSON(w, http.StatusInternalServerError, H{"error": "failed to fetch active treatment plans"})
 		return
 	}
 
-	// Return the array as JSON
-	c.JSON(http.StatusOK, plans)
+	writeJSON(w, http.StatusOK, plans)
 }

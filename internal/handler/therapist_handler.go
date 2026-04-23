@@ -6,7 +6,6 @@ import (
 	"github.com/elvis902/physio-backend/internal/domain"
 	"github.com/elvis902/physio-backend/internal/middleware"
 	"github.com/elvis902/physio-backend/internal/service"
-	"github.com/gin-gonic/gin"
 )
 
 // Capitalized TherapistHandler to export it for the router
@@ -21,28 +20,26 @@ func NewTherapistHandler(svc service.TherapistService) *TherapistHandler {
 	}
 }
 
-// Capitalized the receiver
-func (h *TherapistHandler) GetBalance(c *gin.Context) {
-	val, exists := c.Get(middleware.UserContextKey)
-	if !exists {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized: user context not found"})
+func (h *TherapistHandler) GetBalance(w http.ResponseWriter, r *http.Request) {
+	val := r.Context().Value(middleware.UserContextKey)
+	if val == nil {
+		writeJSON(w, http.StatusUnauthorized, H{"error": "Unauthorized: user context not found"})
 		return
 	}
 
 	user, ok := val.(*domain.User)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized: invalid user context format"})
+		writeJSON(w, http.StatusUnauthorized, H{"error": "Unauthorized: invalid user context format"})
 		return
 	}
 
-	res, err := h.svc.GetTherapistBalance(c.Request.Context(), user.ID)
+	res, err := h.svc.GetTherapistBalance(r.Context(), user.ID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		writeJSON(w, http.StatusInternalServerError, H{"error": err.Error()})
 		return
 	}
 
-	// Convert integer balance to float and use standard lowercase JSON keys
-	c.JSON(http.StatusOK, gin.H{
+	writeJSON(w, http.StatusOK, H{
 		"balance": res.Balance,
 		"status":  res.Status,
 	})

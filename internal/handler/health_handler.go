@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -21,16 +20,14 @@ func NewHealthHandler(db *pgxpool.Pool) *HealthHandler {
 	return &HealthHandler{DB: db}
 }
 
-func (h *HealthHandler) HealthCheck(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{
-		"status": "ok",
-	})
+func (h *HealthHandler) HealthCheck(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, H{"status": "ok"})
 }
 
-func (h *HealthHandler) Check(c *gin.Context) {
+func (h *HealthHandler) Check(w http.ResponseWriter, r *http.Request) {
 	if h.DB == nil {
 		log.Println("h.DB is nil in Check")
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "db is nil"})
+		writeJSON(w, http.StatusInternalServerError, H{"error": "db is nil"})
 		return
 	}
 
@@ -39,13 +36,9 @@ func (h *HealthHandler) Check(c *gin.Context) {
 
 	err := h.DB.Ping(ctx)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"status": "database not reachable",
-		})
+		writeJSON(w, http.StatusInternalServerError, H{"status": "database not reachable"})
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{
-		"status": "ok",
-	})
+	writeJSON(w, http.StatusOK, H{"status": "ok"})
 }

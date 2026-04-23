@@ -1,28 +1,33 @@
 package middleware
 
 import (
+	"encoding/json"
 	"net/http"
 
 	"github.com/elvis902/physio-backend/internal/domain"
-	"github.com/gin-gonic/gin"
 )
 
 // RequireRole is a composable middleware that must be used after AuthMiddleware.
 // It checks the role of the already-loaded user and aborts with 403 if it doesn't match.
-func RequireRole(role domain.Role) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		user, exists := c.Get(UserContextKey)
-		if !exists {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
-			return
-		}
+func RequireRole(role domain.Role) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			user, ok := r.Context().Value(UserContextKey).(*domain.User)
+			if !ok || user == nil {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusUnauthorized)
+				json.NewEncoder(w).Encode(map[string]string{"error": "unauthorized"}) //nolint:errcheck
+				return
+			}
 
-		u, ok := user.(*domain.User)
-		if !ok || u.Role != role {
-			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "forbidden"})
-			return
-		}
+			if user.Role != role {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusForbidden)
+				json.NewEncoder(w).Encode(map[string]string{"error": "forbidden"}) //nolint:errcheck
+				return
+			}
 
-		c.Next()
+			next.ServeHTTP(w, r)
+		})
 	}
 }

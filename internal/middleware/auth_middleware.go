@@ -2,52 +2,54 @@ package middleware
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 
 	"github.com/elvis902/physio-backend/internal/infrastructure/firebase"
 	"github.com/elvis902/physio-backend/internal/repository"
-	"github.com/gin-gonic/gin"
 )
 
-const UserContextKey = "user"
+// contextKey is a private type to avoid context key collisions.
+type contextKey string
 
-func AuthMiddleware(userRepo repository.UserRepository) gin.HandlerFunc {
+const UserContextKey contextKey = "user"
 
-	return func(c *gin.Context) {
+func AuthMiddleware(userRepo repository.UserRepository) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			cookie, err := r.Cookie("session")
+			if err != nil || cookie.Value == "" {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusUnauthorized)
+				json.NewEncoder(w).Encode(map[string]string{"error": "missing session cookie"}) //nolint:errcheck
+				return
+			}
 
-		tokenString, err := c.Cookie("session")
-		if err != nil || tokenString == "" {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
-				"error": "missing session cookie",
-			})
-			return
-		}
+			tokenString := cookie.Value
+			ctx := context.Background()
 
-		ctx := context.Background()
+			// Verify Firebase token
+			token, err := firebase.AuthClient.VerifyIDToken(ctx, tokenString)
+			if err != nil {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusUnauthorized)
+				json.NewEncoder(w).Encode(map[string]string{"error": "invalid or expired session"}) //nolint:errcheck
+				return
+			}
 
-		// Verify Firebase token
-		token, err := firebase.AuthClient.VerifyIDToken(ctx, tokenString)
-		if err != nil {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
-				"error": "invalid or expired session",
-			})
-			return
-		}
+			uid := token.UID
 
-		uid := token.UID
+			// Load internal user
+			user, err := userRepo.GetByFirebaseUID(ctx, uid)
+			if err != nil {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusUnauthorized)
+				json.NewEncoder(w).Encode(map[string]string{"error": "user not registered"}) //nolint:errcheck
+				return
+			}
 
-		// Load internal user
-		user, err := userRepo.GetByFirebaseUID(ctx, uid)
-		if err != nil {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
-				"error": "user not registered",
-			})
-			return
-		}
-
-		// Attach user to context
-		c.Set(UserContextKey, user)
-
-		c.Next()
+			// Attach user to context
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), UserContextKey, user)))
+		})
 	}
 }

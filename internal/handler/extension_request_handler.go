@@ -6,7 +6,7 @@ import (
 	"github.com/elvis902/physio-backend/internal/domain"
 	"github.com/elvis902/physio-backend/internal/middleware"
 	"github.com/elvis902/physio-backend/internal/service"
-	"github.com/gin-gonic/gin"
+	"github.com/go-chi/chi/v5"
 )
 
 type ExtensionRequestHandler struct {
@@ -19,39 +19,39 @@ func NewExtensionRequestHandler(extReqService service.ExtensionRequestService) *
 	}
 }
 
-// RespondToRequest handles POST /api/therapist/extension-requests/:id/respond
-func (h *ExtensionRequestHandler) RespondToRequest(c *gin.Context) {
+// RespondToRequest handles POST /api/therapist/extension-requests/{id}/respond
+func (h *ExtensionRequestHandler) RespondToRequest(w http.ResponseWriter, r *http.Request) {
 	// Get the authenticated therapist from the context
-	ctxUser, exists := c.Get(middleware.UserContextKey)
-	if !exists {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+	ctxUser := r.Context().Value(middleware.UserContextKey)
+	if ctxUser == nil {
+		writeJSON(w, http.StatusUnauthorized, H{"error": "unauthorized"})
 		return
 	}
 	therapist := ctxUser.(*domain.User)
 
 	// Extract the Request ID from the URL path
-	requestID := c.Param("id")
+	requestID := chi.URLParam(r, "id")
 	if requestID == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "extension request ID is required"})
+		writeJSON(w, http.StatusBadRequest, H{"error": "extension request ID is required"})
 		return
 	}
 
 	// Bind and validate the JSON payload
 	var req domain.RespondExtensionRequestDTO
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body: " + err.Error()})
+	if err := decodeJSON(r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, H{"error": "invalid request body: " + err.Error()})
 		return
 	}
 
 	// Call the Service layer
-	err := h.extensionReqService.RespondToRequest(c.Request.Context(), requestID, therapist.ID, req)
+	err := h.extensionReqService.RespondToRequest(r.Context(), requestID, therapist.ID, req)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeJSON(w, http.StatusBadRequest, H{"error": err.Error()})
 		return
 	}
 
 	// Success response
-	c.JSON(http.StatusOK, gin.H{
+	writeJSON(w, http.StatusOK, H{
 		"message": "Extension request successfully " + req.Status,
 	})
 }

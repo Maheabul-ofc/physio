@@ -6,7 +6,6 @@ import (
 	"github.com/elvis902/physio-backend/internal/domain"
 	"github.com/elvis902/physio-backend/internal/middleware"
 	"github.com/elvis902/physio-backend/internal/service"
-	"github.com/gin-gonic/gin"
 )
 
 type PatientHandler struct {
@@ -18,9 +17,9 @@ func NewPatientHandler(patientService service.PatientService) *PatientHandler {
 }
 
 // Me handles GET /api/patient/me
-func (h *PatientHandler) Me(c *gin.Context) {
-	user := c.MustGet(middleware.UserContextKey).(*domain.User)
-	c.JSON(http.StatusOK, gin.H{
+func (h *PatientHandler) Me(w http.ResponseWriter, r *http.Request) {
+	user := r.Context().Value(middleware.UserContextKey).(*domain.User)
+	writeJSON(w, http.StatusOK, H{
 		"id":        user.ID,
 		"name":      user.Name,
 		"phone":     user.Phone,
@@ -37,27 +36,27 @@ type updateProfileRequest struct {
 }
 
 // UpdateProfile handles PUT /api/patient/profile
-func (h *PatientHandler) UpdateProfile(c *gin.Context) {
-	ctxUser := c.MustGet(middleware.UserContextKey).(*domain.User)
+func (h *PatientHandler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
+	ctxUser := r.Context().Value(middleware.UserContextKey).(*domain.User)
 
 	var req updateProfileRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+	if err := decodeJSON(r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, H{"error": "invalid request body"})
 		return
 	}
 
 	if req.Name == nil && req.Gender == nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "provide at least one of: name, gender"})
+		writeJSON(w, http.StatusBadRequest, H{"error": "provide at least one of: name, gender"})
 		return
 	}
 
-	updated, err := h.patientService.UpdatePatientProfile(c.Request.Context(), ctxUser.ID, req.Name, req.Gender)
+	updated, err := h.patientService.UpdatePatientProfile(r.Context(), ctxUser.ID, req.Name, req.Gender)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update profile"})
+		writeJSON(w, http.StatusInternalServerError, H{"error": "failed to update profile"})
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{
+	writeJSON(w, http.StatusOK, H{
 		"id":        updated.ID,
 		"name":      updated.Name,
 		"phone":     updated.Phone,
@@ -67,12 +66,12 @@ func (h *PatientHandler) UpdateProfile(c *gin.Context) {
 }
 
 // GetSavedAddresses handles GET /api/patient/saved-addresses
-func (h *PatientHandler) GetSavedAddresses(c *gin.Context) {
-	ctxUser := c.MustGet(middleware.UserContextKey).(*domain.User)
+func (h *PatientHandler) GetSavedAddresses(w http.ResponseWriter, r *http.Request) {
+	ctxUser := r.Context().Value(middleware.UserContextKey).(*domain.User)
 
-	addresses, err := h.patientService.GetSavedAddresses(c.Request.Context(), ctxUser.ID)
+	addresses, err := h.patientService.GetSavedAddresses(r.Context(), ctxUser.ID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to fetch saved addresses"})
+		writeJSON(w, http.StatusInternalServerError, H{"error": "failed to fetch saved addresses"})
 		return
 	}
 
@@ -81,5 +80,5 @@ func (h *PatientHandler) GetSavedAddresses(c *gin.Context) {
 		addresses = []*domain.Address{}
 	}
 
-	c.JSON(http.StatusOK, gin.H{"addresses": addresses})
+	writeJSON(w, http.StatusOK, H{"addresses": addresses})
 }

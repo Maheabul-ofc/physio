@@ -1,6 +1,8 @@
 package router
 
 import (
+	"encoding/json"
+	"net/http"
 	"strings"
 	"time"
 
@@ -8,8 +10,9 @@ import (
 	"github.com/elvis902/physio-backend/internal/handler"
 	"github.com/elvis902/physio-backend/internal/middleware"
 	"github.com/elvis902/physio-backend/internal/repository"
-	"github.com/gin-contrib/cors"
-	"github.com/gin-gonic/gin"
+	"github.com/go-chi/chi/v5"
+	chiMiddleware "github.com/go-chi/chi/v5/middleware"
+	"github.com/go-chi/cors"
 )
 
 // Dependencies holds all handlers and shared dependencies for the router.
@@ -28,8 +31,12 @@ type Dependencies struct {
 	DocumentHandler         *handler.DocumentHandler
 }
 
-func NewRouter(deps *Dependencies) *gin.Engine {
-	r := gin.Default()
+func NewRouter(deps *Dependencies) *chi.Mux {
+	r := chi.NewRouter()
+
+	// Built-in chi middleware
+	r.Use(chiMiddleware.Recoverer)
+	r.Use(chiMiddleware.RequestID)
 
 	// Parse allowed origins from comma-separated string
 	origins := []string{"http://localhost:3000"} // safe default for local dev
@@ -39,77 +46,81 @@ func NewRouter(deps *Dependencies) *gin.Engine {
 
 	// CORS — required for admin web portal (browser-based)
 	// Mobile apps (patient, therapist) are unaffected by CORS
-	r.Use(cors.New(cors.Config{
-		AllowOrigins:     origins,
-		AllowMethods:     []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
-		AllowHeaders:     []string{"Origin", "Content-Type", "Authorization"},
-		ExposeHeaders:    []string{"Content-Length"},
+	r.Use(cors.Handler(cors.Options{
+		AllowedOrigins:   origins,
+		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
+		AllowedHeaders:   []string{"Origin", "Content-Type", "Authorization"},
+		ExposedHeaders:   []string{"Content-Length"},
 		AllowCredentials: true, // required for cookies to work cross-origin
-		MaxAge:           12 * time.Hour,
+		MaxAge:           int((12 * time.Hour).Seconds()),
 	}))
 
 	RegisterRoutes(r, deps)
 	return r
 }
 
-func RegisterRoutes(r *gin.Engine, deps *Dependencies) {
+func RegisterRoutes(r *chi.Mux, deps *Dependencies) {
 	// Health check (public)
-	r.GET("/health", deps.HealthHandler.Check)
+	r.Get("/health", deps.HealthHandler.Check)
 
 	// Public auth endpoints — no middleware
-	authRoutes := r.Group("/api/auth")
-	{
-		authRoutes.POST("/patient/session", deps.AuthHandler.PatientSession)
-		authRoutes.POST("/therapist/session", deps.AuthHandler.TherapistSession)
-		authRoutes.POST("/admin/session", deps.AuthHandler.AdminSession)
-		authRoutes.POST("/logout", deps.AuthHandler.Logout) // works for all roles
-	}
+	r.Route("/api/auth", func(r chi.Router) {
+		r.Post("/patient/session", deps.AuthHandler.PatientSession)
+		r.Post("/therapist/session", deps.AuthHandler.TherapistSession)
+		r.Post("/admin/session", deps.AuthHandler.AdminSession)
+		r.Post("/logout", deps.AuthHandler.Logout) // works for all roles
+	})
 
 	auth := middleware.AuthMiddleware(deps.UserRepo)
 
 	// Patient routes
-	patientGroup := r.Group("/api/patient")
-	patientGroup.Use(auth, middleware.RequireRole(domain.RolePatient))
-	{
-		patientGroup.GET("/me", deps.PatientHandler.Me)
-		patientGroup.PUT("/profile", deps.PatientHandler.UpdateProfile)
-		patientGroup.GET("/saved-addresses", deps.PatientHandler.GetSavedAddresses)
-		patientGroup.GET("/booking-requests", deps.BookingHandler.ListBookingRequests)
-		patientGroup.POST("/booking-requests", deps.BookingHandler.CreateBookingRequest)
-		patientGroup.GET("/booking-requests/:id", deps.BookingHandler.GetBooking)
-		patientGroup.GET("/treatment-plans/:id", deps.TreatmentPlanHandler.GetTreatmentPlan)
-		patientGroup.POST("/treatment-plans/:id/pause", deps.TreatmentPlanHandler.PauseTreatmentPlan)
-		patientGroup.POST("/treatment-plans/:id/resume", deps.TreatmentPlanHandler.ResumeTreatmentPlan)
-		patientGroup.POST("/treatment-plans/:id/cancel", deps.TreatmentPlanHandler.CancelTreatmentPlan)
-		patientGroup.POST("/treatment-plans/:id/extension-request", deps.TreatmentPlanHandler.CreateExtensionRequest)
-	}
+	r.Route("/api/patient", func(r chi.Router) {
+		r.Use(auth)
+		r.Use(middleware.RequireRole(domain.RolePatient))
+
+		r.Get("/me", deps.PatientHandler.Me)
+		r.Put("/profile", deps.PatientHandler.UpdateProfile)
+		r.Get("/saved-addresses", deps.PatientHandler.GetSavedAddresses)
+		r.Get("/booking-requests", deps.BookingHandler.ListBookingRequests)
+		r.Post("/booking-requests", deps.BookingHandler.CreateBookingRequest)
+		r.Get("/booking-requests/{id}", deps.BookingHandler.GetBooking)
+		r.Get("/treatment-plans/{id}", deps.TreatmentPlanHandler.GetTreatmentPlan)
+		r.Post("/treatment-plans/{id}/pause", deps.TreatmentPlanHandler.PauseTreatmentPlan)
+		r.Post("/treatment-plans/{id}/resume", deps.TreatmentPlanHandler.ResumeTreatmentPlan)
+		r.Post("/treatment-plans/{id}/cancel", deps.TreatmentPlanHandler.CancelTreatmentPlan)
+		r.Post("/treatment-plans/{id}/extension-request", deps.TreatmentPlanHandler.CreateExtensionRequest)
+	})
 
 	// Therapist routes
-	therapistGroup := r.Group("/api/therapist")
-	therapistGroup.Use(auth, middleware.RequireRole(domain.RoleTherapist))
-	{
-		therapistGroup.GET("/me", func(c *gin.Context) {
-			user := c.MustGet(middleware.UserContextKey).(*domain.User)
-			c.JSON(200, gin.H{"id": user.ID, "role": user.Role, "phone": user.Phone})
+	r.Route("/api/therapist", func(r chi.Router) {
+		r.Use(auth)
+		r.Use(middleware.RequireRole(domain.RoleTherapist))
+
+		r.Get("/me", func(w http.ResponseWriter, r *http.Request) {
+			user := r.Context().Value(middleware.UserContextKey).(*domain.User)
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(map[string]any{"id": user.ID, "role": user.Role, "phone": user.Phone}) //nolint:errcheck
 		})
-		therapistGroup.GET("/me/balance", deps.TherapistHandler.GetBalance)
-		therapistGroup.GET("/treatment-plans/stats", deps.TreatmentPlanHandler.GetStats)
-		therapistGroup.POST("/extension-requests/:id/respond", deps.ExtensionRequestHandler.RespondToRequest)
-		therapistGroup.GET("/treatment-plans/active", deps.TreatmentPlanHandler.GetActivePlans)
-		therapistGroup.GET("/grievances", deps.GrievanceHandler.List)
-		therapistGroup.POST("/grievances", deps.GrievanceHandler.Create)
-		therapistGroup.POST("/documents", deps.DocumentHandler.Upload)
-	}
+		r.Get("/me/balance", deps.TherapistHandler.GetBalance)
+		r.Get("/treatment-plans/stats", deps.TreatmentPlanHandler.GetStats)
+		r.Post("/extension-requests/{id}/respond", deps.ExtensionRequestHandler.RespondToRequest)
+		r.Get("/treatment-plans/active", deps.TreatmentPlanHandler.GetActivePlans)
+		r.Get("/grievances", deps.GrievanceHandler.List)
+		r.Post("/grievances", deps.GrievanceHandler.Create)
+		r.Post("/documents", deps.DocumentHandler.Upload)
+	})
 
 	// Admin routes
-	adminGroup := r.Group("/api/admin")
-	adminGroup.Use(auth, middleware.RequireRole(domain.RoleAdmin))
-	{
-		adminGroup.GET("/me", func(c *gin.Context) {
-			user := c.MustGet(middleware.UserContextKey).(*domain.User)
-			c.JSON(200, gin.H{"id": user.ID, "role": user.Role, "email": user.Email})
+	r.Route("/api/admin", func(r chi.Router) {
+		r.Use(auth)
+		r.Use(middleware.RequireRole(domain.RoleAdmin))
+
+		r.Get("/me", func(w http.ResponseWriter, r *http.Request) {
+			user := r.Context().Value(middleware.UserContextKey).(*domain.User)
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(map[string]any{"id": user.ID, "role": user.Role, "email": user.Email}) //nolint:errcheck
 		})
-	}
+	})
 
 	// Some more routers
 }
