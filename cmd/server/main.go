@@ -56,6 +56,8 @@ func main() {
 	extensionRequestService := service.NewExtensionRequestService(extensionRequestRepo, treatmentPlanRepo)
 	documentService := service.NewDocumentService(documentRepo, storage.NewLocalStorage())
 
+	userService := service.NewUserService(userRepo)
+
 	// Initialize handlers
 	healthHandler := handler.NewHealthHandler(pool)
 	authHandler := handler.NewAuthHandler(authService)
@@ -66,6 +68,7 @@ func main() {
 	grievanceHandler := handler.NewGrievanceHandler(grievanceService)
 	extensionRequestHandler := handler.NewExtensionRequestHandler(extensionRequestService)
 	documentHandler := handler.NewDocumentHandler(documentService)
+	userHandler := handler.NewUserHandler(userService)
 
 	r := router.NewRouter(&router.Dependencies{
 		HealthHandler:           healthHandler,
@@ -77,6 +80,7 @@ func main() {
 		GrievanceHandler:        grievanceHandler,
 		ExtensionRequestHandler: extensionRequestHandler,
 		DocumentHandler:         documentHandler,
+		UserHandler:             userHandler,
 		UserRepo:                userRepo,
 	})
 
