@@ -60,67 +60,68 @@ func NewRouter(deps *Dependencies) *chi.Mux {
 }
 
 func RegisterRoutes(r *chi.Mux, deps *Dependencies) {
-	// Health check (public)
+	// Health check (public) — kept at root level
 	r.Get("/health", deps.HealthHandler.Check)
 
-	// Public auth endpoints — no middleware
-	r.Route("/api/auth", func(r chi.Router) {
-		r.Post("/patient/session", deps.AuthHandler.PatientSession)
-		r.Post("/therapist/session", deps.AuthHandler.TherapistSession)
-		r.Post("/admin/session", deps.AuthHandler.AdminSession)
-		r.Post("/logout", deps.AuthHandler.Logout) // works for all roles
-	})
-
-	auth := middleware.AuthMiddleware(deps.UserRepo)
-
-	// Patient routes
-	r.Route("/api/patient", func(r chi.Router) {
-		r.Use(auth)
-		r.Use(middleware.RequireRole(domain.RolePatient))
-
-		r.Get("/me", deps.PatientHandler.Me)
-		r.Put("/profile", deps.PatientHandler.UpdateProfile)
-		r.Get("/saved-addresses", deps.PatientHandler.GetSavedAddresses)
-		r.Get("/booking-requests", deps.BookingHandler.ListBookingRequests)
-		r.Post("/booking-requests", deps.BookingHandler.CreateBookingRequest)
-		r.Get("/booking-requests/{id}", deps.BookingHandler.GetBooking)
-		r.Get("/treatment-plans/{id}", deps.TreatmentPlanHandler.GetTreatmentPlan)
-		r.Post("/treatment-plans/{id}/pause", deps.TreatmentPlanHandler.PauseTreatmentPlan)
-		r.Post("/treatment-plans/{id}/resume", deps.TreatmentPlanHandler.ResumeTreatmentPlan)
-		r.Post("/treatment-plans/{id}/cancel", deps.TreatmentPlanHandler.CancelTreatmentPlan)
-		r.Post("/treatment-plans/{id}/extension-request", deps.TreatmentPlanHandler.CreateExtensionRequest)
-	})
-
-	// Therapist routes
-	r.Route("/api/therapist", func(r chi.Router) {
-		r.Use(auth)
-		r.Use(middleware.RequireRole(domain.RoleTherapist))
-
-		r.Get("/me", func(w http.ResponseWriter, r *http.Request) {
-			user := r.Context().Value(middleware.UserContextKey).(*domain.User)
-			w.Header().Set("Content-Type", "application/json")
-			json.NewEncoder(w).Encode(map[string]any{"id": user.ID, "role": user.Role, "phone": user.Phone}) //nolint:errcheck
+	// Version 1 API group
+	r.Route("/v1", func(r chi.Router) {
+		// Public auth endpoints — no middleware
+		r.Route("/auth", func(r chi.Router) {
+			r.Post("/patient/session", deps.AuthHandler.PatientSession)
+			r.Post("/therapist/session", deps.AuthHandler.TherapistSession)
+			r.Post("/admin/session", deps.AuthHandler.AdminSession)
+			r.Post("/logout", deps.AuthHandler.Logout) // works for all roles
 		})
-		r.Get("/me/balance", deps.TherapistHandler.GetBalance)
-		r.Get("/treatment-plans/stats", deps.TreatmentPlanHandler.GetStats)
-		r.Post("/extension-requests/{id}/respond", deps.ExtensionRequestHandler.RespondToRequest)
-		r.Get("/treatment-plans/active", deps.TreatmentPlanHandler.GetActivePlans)
-		r.Get("/grievances", deps.GrievanceHandler.List)
-		r.Post("/grievances", deps.GrievanceHandler.Create)
-		r.Post("/documents", deps.DocumentHandler.Upload)
-	})
 
-	// Admin routes
-	r.Route("/api/admin", func(r chi.Router) {
-		r.Use(auth)
-		r.Use(middleware.RequireRole(domain.RoleAdmin))
+		auth := middleware.AuthMiddleware(deps.UserRepo)
 
-		r.Get("/me", func(w http.ResponseWriter, r *http.Request) {
-			user := r.Context().Value(middleware.UserContextKey).(*domain.User)
-			w.Header().Set("Content-Type", "application/json")
-			json.NewEncoder(w).Encode(map[string]any{"id": user.ID, "role": user.Role, "email": user.Email}) //nolint:errcheck
+		// Patient routes
+		r.Route("/patient", func(r chi.Router) {
+			r.Use(auth)
+			r.Use(middleware.RequireRole(domain.RolePatient))
+
+			r.Get("/me", deps.PatientHandler.Me)
+			r.Put("/profile", deps.PatientHandler.UpdateProfile)
+			r.Get("/saved-addresses", deps.PatientHandler.GetSavedAddresses)
+			r.Get("/booking-requests", deps.BookingHandler.ListBookingRequests)
+			r.Post("/booking-requests", deps.BookingHandler.CreateBookingRequest)
+			r.Get("/booking-requests/{id}", deps.BookingHandler.GetBooking)
+			r.Get("/treatment-plans/{id}", deps.TreatmentPlanHandler.GetTreatmentPlan)
+			r.Post("/treatment-plans/{id}/pause", deps.TreatmentPlanHandler.PauseTreatmentPlan)
+			r.Post("/treatment-plans/{id}/resume", deps.TreatmentPlanHandler.ResumeTreatmentPlan)
+			r.Post("/treatment-plans/{id}/cancel", deps.TreatmentPlanHandler.CancelTreatmentPlan)
+			r.Post("/treatment-plans/{id}/extension-request", deps.TreatmentPlanHandler.CreateExtensionRequest)
+		})
+
+		// Therapist routes
+		r.Route("/therapist", func(r chi.Router) {
+			r.Use(auth)
+			r.Use(middleware.RequireRole(domain.RoleTherapist))
+
+			r.Get("/me", func(w http.ResponseWriter, r *http.Request) {
+				user := r.Context().Value(middleware.UserContextKey).(*domain.User)
+				w.Header().Set("Content-Type", "application/json")
+				json.NewEncoder(w).Encode(map[string]any{"id": user.ID, "role": user.Role, "phone": user.Phone}) //nolint:errcheck
+			})
+			r.Get("/me/balance", deps.TherapistHandler.GetBalance)
+			r.Get("/treatment-plans/stats", deps.TreatmentPlanHandler.GetStats)
+			r.Post("/extension-requests/{id}/respond", deps.ExtensionRequestHandler.RespondToRequest)
+			r.Get("/treatment-plans/active", deps.TreatmentPlanHandler.GetActivePlans)
+			r.Get("/grievances", deps.GrievanceHandler.List)
+			r.Post("/grievances", deps.GrievanceHandler.Create)
+			r.Post("/documents", deps.DocumentHandler.Upload)
+		})
+
+		// Admin routes
+		r.Route("/admin", func(r chi.Router) {
+			r.Use(auth)
+			r.Use(middleware.RequireRole(domain.RoleAdmin))
+
+			r.Get("/me", func(w http.ResponseWriter, r *http.Request) {
+				user := r.Context().Value(middleware.UserContextKey).(*domain.User)
+				w.Header().Set("Content-Type", "application/json")
+				json.NewEncoder(w).Encode(map[string]any{"id": user.ID, "role": user.Role, "email": user.Email}) //nolint:errcheck
+			})
 		})
 	})
-
-	// Some more routers
 }
