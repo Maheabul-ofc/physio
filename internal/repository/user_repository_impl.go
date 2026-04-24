@@ -19,7 +19,7 @@ func NewUserRepository(db *pgxpool.Pool) UserRepository {
 
 func (r *userRepositoryImpl) GetByFirebaseUID(ctx context.Context, uid string) (*domain.User, error) {
 
-	query := `SELECT id, firebase_uid, name, phone, email, gender, date_of_birth, profile_pic_url, role, status, is_profile_completed, profile_completion_percent, is_active, created_at, updated_at
+	query := `SELECT id, firebase_uid, name, phone, COALESCE(email, ''), gender, date_of_birth, profile_pic_url, role, status, is_profile_completed, profile_completion_percent, is_active, created_at, updated_at
 	          FROM users WHERE firebase_uid=$1`
 
 	row := r.db.QueryRow(ctx, query, uid)
@@ -52,7 +52,7 @@ func (r *userRepositoryImpl) GetByFirebaseUID(ctx context.Context, uid string) (
 
 func (r *userRepositoryImpl) GetByID(ctx context.Context, id string) (*domain.User, error) {
 
-	query := `SELECT id, firebase_uid, name, phone, email, gender, date_of_birth, profile_pic_url, role, status, is_profile_completed, profile_completion_percent, is_active, created_at, updated_at
+	query := `SELECT id, firebase_uid, name, phone, COALESCE(email, ''), gender, date_of_birth, profile_pic_url, role, status, is_profile_completed, profile_completion_percent, is_active, created_at, updated_at
 	          FROM users WHERE id=$1`
 
 	row := r.db.QueryRow(ctx, query, id)

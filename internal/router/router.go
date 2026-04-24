@@ -86,8 +86,6 @@ func RegisterRoutes(r *chi.Mux, deps *Dependencies) {
 			r.Use(auth)
 			r.Use(middleware.RequireRole(domain.RolePatient))
 
-			r.Get("/me", deps.PatientHandler.Me)
-			r.Put("/profile", deps.PatientHandler.UpdateProfile)
 			r.Get("/saved-addresses", deps.PatientHandler.GetSavedAddresses)
 			r.Get("/booking-requests", deps.BookingHandler.ListBookingRequests)
 			r.Post("/booking-requests", deps.BookingHandler.CreateBookingRequest)
@@ -97,6 +95,15 @@ func RegisterRoutes(r *chi.Mux, deps *Dependencies) {
 			r.Post("/treatment-plans/{id}/resume", deps.TreatmentPlanHandler.ResumeTreatmentPlan)
 			r.Post("/treatment-plans/{id}/cancel", deps.TreatmentPlanHandler.CancelTreatmentPlan)
 			r.Post("/treatment-plans/{id}/extension-request", deps.TreatmentPlanHandler.CreateExtensionRequest)
+		})
+
+		// Patient Profile routes
+		r.Route("/patient-profile", func(r chi.Router) {
+			r.Use(auth)
+			r.Use(middleware.RequireRole(domain.RolePatient))
+
+			r.Get("/me", deps.PatientHandler.GetProfile)
+			r.Patch("/me", deps.PatientHandler.UpdateProfileDetails)
 		})
 
 		// Therapist routes

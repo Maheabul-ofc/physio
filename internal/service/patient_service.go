@@ -8,35 +8,102 @@ import (
 )
 
 type PatientService interface {
-	GetProfile(ctx context.Context, userID string) (*domain.User, error)
-	UpdatePatientProfile(ctx context.Context, userID string, name, gender *string) (*domain.User, error)
 	GetSavedAddresses(ctx context.Context, patientID string) ([]*domain.Address, error)
+
+	// New patient-specific profile methods
+	GetPatientProfile(ctx context.Context, userID string) (*domain.PatientProfile, error)
+	UpdatePatientProfileDetails(ctx context.Context, userID string, req *domain.UpdatePatientProfileRequest) (*domain.PatientProfile, error)
 }
 
 type patientService struct {
 	userRepo    repository.UserRepository
 	addressRepo repository.AddressRepository
+	patientRepo repository.PatientRepository
 }
 
-func NewPatientService(userRepo repository.UserRepository, addressRepo repository.AddressRepository) PatientService {
+func NewPatientService(
+	userRepo repository.UserRepository,
+	addressRepo repository.AddressRepository,
+	patientRepo repository.PatientRepository,
+) PatientService {
 	return &patientService{
 		userRepo:    userRepo,
 		addressRepo: addressRepo,
+		patientRepo: patientRepo,
 	}
-}
-
-// GetProfile loads the patient's own profile by their internal user ID.
-func (s *patientService) GetProfile(ctx context.Context, userID string) (*domain.User, error) {
-	return s.userRepo.GetByID(ctx, userID)
-}
-
-// UpdatePatientProfile updates name and/or gender for the authenticated patient.
-// userID comes from the session context — never from the HTTP request body.
-func (s *patientService) UpdatePatientProfile(ctx context.Context, userID string, name, gender *string) (*domain.User, error) {
-	return s.userRepo.UpdatePatientProfile(ctx, userID, name, gender)
 }
 
 // GetSavedAddresses returns all saved addresses for the authenticated patient.
 func (s *patientService) GetSavedAddresses(ctx context.Context, patientID string) ([]*domain.Address, error) {
 	return s.addressRepo.GetSavedAddresses(ctx, patientID)
+}
+
+func (s *patientService) GetPatientProfile(ctx context.Context, userID string) (*domain.PatientProfile, error) {
+	profile, err := s.patientRepo.GetByID(ctx, userID)
+	if err != nil {
+		// If not found, return empty profile instead of error
+		if err.Error() == "patient profile not found" {
+			return &domain.PatientProfile{UserID: userID}, nil
+		}
+		return nil, err
+	}
+	return profile, nil
+}
+
+func (s *patientService) UpdatePatientProfileDetails(ctx context.Context, userID string, req *domain.UpdatePatientProfileRequest) (*domain.PatientProfile, error) {
+	// 1. Fetch current profile or start with empty
+	profile, err := s.patientRepo.GetByID(ctx, userID)
+	if err != nil {
+		if err.Error() == "patient profile not found" {
+			profile = &domain.PatientProfile{UserID: userID}
+		} else {
+			return nil, err
+		}
+	}
+
+	// 2. Apply updates from request
+	if req.AddressLine1 != nil {
+		profile.AddressLine1 = *req.AddressLine1
+	}
+	if req.AddressLine2 != nil {
+		profile.AddressLine2 = *req.AddressLine2
+	}
+	if req.Landmark != nil {
+		profile.Landmark = *req.Landmark
+	}
+	if req.City != nil {
+		profile.City = *req.City
+	}
+	if req.State != nil {
+		profile.State = *req.State
+	}
+	if req.PostalCode != nil {
+		profile.PostalCode = *req.PostalCode
+	}
+	if req.Latitude != nil {
+		profile.Latitude = *req.Latitude
+	}
+	if req.Longitude != nil {
+		profile.Longitude = *req.Longitude
+	}
+	if req.MedicalHistory != nil {
+		profile.MedicalHistory = *req.MedicalHistory
+	}
+	if req.EmergencyContactName != nil {
+		profile.EmergencyContactName = *req.EmergencyContactName
+	}
+	if req.EmergencyContactPhoneE164 != nil {
+		profile.EmergencyContactPhoneE164 = *req.EmergencyContactPhoneE164
+	}
+	if req.PreferredTherapistGender != nil {
+		profile.PreferredTherapistGender = *req.PreferredTherapistGender
+	}
+
+	// 3. Persist
+	if err := s.patientRepo.Upsert(ctx, profile); err != nil {
+		return nil, err
+	}
+
+	// 4. Return updated
+	return s.patientRepo.GetByID(ctx, userID)
 }

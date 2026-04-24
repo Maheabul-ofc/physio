@@ -44,10 +44,11 @@ func main() {
 	therapistRepo := repository.NewTherapistRepository(pool)
 	grievanceRepo := repository.NewGrievanceRepository(pool)
 	documentRepo := repository.NewDocumentRepository(pool)
+	patientRepo := repository.NewPatientRepository(pool)
 
 	// Initialize services
 	authService := service.NewAuthService(userRepo)
-	patientService := service.NewPatientService(userRepo, addressRepo)
+	patientService := service.NewPatientService(userRepo, addressRepo, patientRepo)
 	bookingService := service.NewBookingService(pool, bookingRepo, addressRepo)
 	matchingService := service.NewMatchingService(pool, bookingRepo, treatmentPlanRepo, sessionRepo)
 	therapistService := service.NewTherapistService(therapistRepo)
