@@ -7,6 +7,7 @@ import (
 	"github.com/elvis902/physio-backend/internal/domain"
 	"github.com/elvis902/physio-backend/internal/middleware"
 	"github.com/elvis902/physio-backend/internal/service"
+	"github.com/go-chi/chi/v5"
 )
 
 // DocumentHandler handles HTTP requests for therapist documents.
@@ -23,29 +24,25 @@ func NewDocumentHandler(svc service.DocumentService) *DocumentHandler {
 
 // Upload handles the multipart form upload of a therapist document.
 func (h *DocumentHandler) Upload(w http.ResponseWriter, r *http.Request) {
-	// Step 1: Get User: Retrieve the authenticated therapist from context.
 	user := r.Context().Value(middleware.UserContextKey).(*domain.User)
 
-	// Step 2: Parse Form: Use domain.MaxFileSize to handle the file upload limit.
 	if err := r.ParseMultipartForm(domain.MaxFileSize); err != nil {
 		writeJSON(w, http.StatusBadRequest, H{"error": "File exceeds maximum size or invalid form"})
 		return
 	}
 
-	// Step 3: Get File: Retrieve the file and the documentType.
 	_, fileHeader, err := r.FormFile("file")
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, H{"error": "File is required"})
 		return
 	}
 
-	docType := r.FormValue("documentType")
+	docType := r.FormValue("document_type") // LLD uses snake_case
 	if docType == "" {
-		writeJSON(w, http.StatusBadRequest, H{"error": "documentType is required"})
+		writeJSON(w, http.StatusBadRequest, H{"error": "document_type is required"})
 		return
 	}
 
-	// Step 4: PDF Verification: Open the file and read the first 512 bytes for type detection.
 	file, err := fileHeader.Open()
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, H{"error": "Failed to open uploaded file"})
@@ -60,20 +57,17 @@ func (h *DocumentHandler) Upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Use http.DetectContentType to ensure it is application/pdf.
 	contentType := http.DetectContentType(buffer[:n])
 	if contentType != "application/pdf" {
 		writeJSON(w, http.StatusBadRequest, H{"error": "Validation failed: Only PDF documents are allowed"})
 		return
 	}
 
-	// Reset file pointer to beginning to read full content.
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		writeJSON(w, http.StatusInternalServerError, H{"error": "Failed to process file content"})
 		return
 	}
 
-	// Step 5: Call Service: Read the full file content and call the upload service.
 	content, err := io.ReadAll(file)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, H{"error": "Failed to read full file content"})
@@ -86,6 +80,38 @@ func (h *DocumentHandler) Upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Step 6: Response: Return the saved document object in a JSON response.
 	writeJSON(w, http.StatusOK, doc)
+}
+
+func (h *DocumentHandler) List(w http.ResponseWriter, r *http.Request) {
+	user := r.Context().Value(middleware.UserContextKey).(*domain.User)
+
+	docs, err := h.svc.ListDocuments(r.Context(), user.ID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, H{"error": err.Error()})
+		return
+	}
+
+	// Return empty array instead of null
+	if docs == nil {
+		docs = []*domain.TherapistDocument{}
+	}
+
+	writeJSON(w, http.StatusOK, docs)
+}
+
+func (h *DocumentHandler) Delete(w http.ResponseWriter, r *http.Request) {
+	docID := chi.URLParam(r, "documentId")
+	if docID == "" {
+		writeJSON(w, http.StatusBadRequest, H{"error": "documentId is required"})
+		return
+	}
+
+	err := h.svc.DeleteDocument(r.Context(), docID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, H{"error": err.Error()})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, H{"message": "document deleted successfully"})
 }

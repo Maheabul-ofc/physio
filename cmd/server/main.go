@@ -54,7 +54,7 @@ func main() {
 	treatmentPlanService := service.NewTreatmentPlanService(treatmentPlanRepo, sessionRepo, userRepo, extensionRequestRepo, therapistRepo)
 	grievanceService := service.NewGrievanceService(grievanceRepo)
 	extensionRequestService := service.NewExtensionRequestService(extensionRequestRepo, treatmentPlanRepo)
-	documentService := service.NewDocumentService(documentRepo, storage.NewLocalStorage())
+	documentService := service.NewDocumentService(documentRepo, therapistRepo, storage.NewLocalStorage())
 
 	// Initialize handlers
 	healthHandler := handler.NewHealthHandler(pool)
