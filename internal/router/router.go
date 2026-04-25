@@ -124,6 +124,19 @@ func RegisterRoutes(r *chi.Mux, deps *Dependencies) {
 		r.Route("/admin", func(r chi.Router) {
 			r.Use(auth)
 			r.Use(middleware.RequireRole(domain.RoleAdmin))
+
+			r.Get("/users/{userId}", deps.UserHandler.AdminGetByID)
+			r.Patch("/users/{userId}", deps.UserHandler.AdminUpdate)
+
+			// Patient Profile Admin
+			r.Get("/patient-profiles/{userId}", deps.PatientHandler.AdminGetProfile)
+
+			// Therapist Profile Admin
+			r.Get("/therapist-profiles/{userId}", deps.TherapistHandler.AdminGetProfile)
+			r.Patch("/therapist-profiles/{userId}", deps.TherapistHandler.AdminUpdateProfileDetails)
+			r.Post("/therapist-profiles/{userId}/approve", deps.TherapistHandler.AdminApprove)
+			r.Post("/therapist-profiles/{userId}/reject", deps.TherapistHandler.AdminReject)
+			r.Post("/therapist-profiles/{userId}/suspend", deps.TherapistHandler.AdminSuspend)
 		})
 	})
 }

@@ -10,6 +10,11 @@ import (
 
 type TherapistService interface {
 	GetTherapistBalance(ctx context.Context, therapistID string) (*domain.BalanceResponse, error)
+	GetTherapistProfile(ctx context.Context, userID string) (*domain.Therapist, error)
+	AdminUpdateTherapistProfile(ctx context.Context, userID string, req *domain.AdminUpdateTherapistRequest) (*domain.Therapist, error)
+	Approve(ctx context.Context, userID string) error
+	Reject(ctx context.Context, userID string, reason string) error
+	Suspend(ctx context.Context, userID string, reason string) error
 }
 
 type therapistService struct {
@@ -42,4 +47,24 @@ func (s *therapistService) GetTherapistBalance(ctx context.Context, therapistID 
 		Balance: balance,
 		Status:  status,
 	}, nil
+}
+
+func (s *therapistService) GetTherapistProfile(ctx context.Context, userID string) (*domain.Therapist, error) {
+	return s.repo.GetByUserID(ctx, userID)
+}
+
+func (s *therapistService) AdminUpdateTherapistProfile(ctx context.Context, userID string, req *domain.AdminUpdateTherapistRequest) (*domain.Therapist, error) {
+	return s.repo.AdminUpdate(ctx, userID, req)
+}
+
+func (s *therapistService) Approve(ctx context.Context, userID string) error {
+	return s.repo.UpdateStatus(ctx, userID, domain.StatusApproved, nil)
+}
+
+func (s *therapistService) Reject(ctx context.Context, userID string, reason string) error {
+	return s.repo.UpdateStatus(ctx, userID, domain.StatusRejected, &reason)
+}
+
+func (s *therapistService) Suspend(ctx context.Context, userID string, reason string) error {
+	return s.repo.UpdateStatus(ctx, userID, domain.StatusSuspended, &reason)
 }

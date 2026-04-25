@@ -3,6 +3,7 @@ package middleware
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"net/http"
 
 	"github.com/elvis902/physio-backend/internal/infrastructure/firebase"
@@ -18,16 +19,16 @@ func AuthMiddleware(userRepo repository.UserRepository) func(http.Handler) http.
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			// // --- MOCK AUTH BYPASS (FOR LOCAL TESTING ONLY) ---
-			// mockUserID := r.Header.Get("X-Mock-User-ID")
-			// if mockUserID != "" {
-			// 	user, err := userRepo.GetByID(context.Background(), mockUserID)
-			// 	if err != nil || user == nil {
-			// 		log.Printf("Mock Auth failed for ID %s: err=%v, userFound=%v", mockUserID, err, user != nil)
-			// 	} else {
-			// 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), UserContextKey, user)))
-			// 		return
-			// 	}
-			// }
+			mockUserID := r.Header.Get("X-Mock-User-ID")
+			if mockUserID != "" {
+				user, err := userRepo.GetByID(context.Background(), mockUserID)
+				if err != nil || user == nil {
+					log.Printf("Mock Auth failed for ID %s: err=%v, userFound=%v", mockUserID, err, user != nil)
+				} else {
+					next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), UserContextKey, user)))
+					return
+				}
+			}
 			// // ------------------------------------------------
 			cookie, err := r.Cookie("session")
 			if err != nil || cookie.Value == "" {
