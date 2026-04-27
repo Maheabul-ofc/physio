@@ -98,18 +98,28 @@ func RegisterRoutes(r *chi.Mux, deps *Dependencies) {
 			r.Use(auth)
 			r.Use(middleware.RequireRole(domain.RoleTherapist))
 
-			r.Get("/me", func(w http.ResponseWriter, r *http.Request) {
-				user := r.Context().Value(middleware.UserContextKey).(*domain.User)
-				w.Header().Set("Content-Type", "application/json")
-				json.NewEncoder(w).Encode(map[string]any{"id": user.ID, "role": user.Role, "phone": user.Phone}) //nolint:errcheck
-			})
 			r.Get("/me/balance", deps.TherapistHandler.GetBalance)
 			r.Get("/treatment-plans/stats", deps.TreatmentPlanHandler.GetStats)
 			r.Post("/extension-requests/{id}/respond", deps.ExtensionRequestHandler.RespondToRequest)
 			r.Get("/treatment-plans/active", deps.TreatmentPlanHandler.GetActivePlans)
 			r.Get("/grievances", deps.GrievanceHandler.List)
 			r.Post("/grievances", deps.GrievanceHandler.Create)
-			r.Post("/documents", deps.DocumentHandler.Upload)
+		})
+
+		// Therapist Profile routes
+		r.Route("/therapist-profile", func(r chi.Router) {
+			r.Use(auth)
+			r.Use(middleware.RequireRole(domain.RoleTherapist))
+
+			r.Get("/me", deps.TherapistHandler.GetProfile)
+			r.Patch("/me", deps.TherapistHandler.UpdateProfile)
+			r.Post("/me/submit", deps.TherapistHandler.SubmitProfile)
+
+			r.Route("/me/documents", func(r chi.Router) {
+				r.Get("/", deps.DocumentHandler.List)
+				r.Post("/", deps.DocumentHandler.Upload)
+				r.Delete("/{documentId}", deps.DocumentHandler.Delete)
+			})
 		})
 
 		// Admin routes

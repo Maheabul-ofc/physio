@@ -17,6 +17,17 @@ const UserContextKey contextKey = "user"
 func AuthMiddleware(userRepo repository.UserRepository) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// // --- MOCK AUTH BYPASS (FOR LOCAL TESTING ONLY) ---
+			// mockUserID := r.Header.Get("X-Mock-User-ID")
+			// if mockUserID != "" {
+			// 	user, err := userRepo.GetByID(context.Background(), mockUserID)
+			// 	if err == nil && user != nil {
+			// 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), UserContextKey, user)))
+			// 		return
+			// 	}
+			// }
+			// // ------------------------------------------------
+
 			cookie, err := r.Cookie("session")
 			if err != nil || cookie.Value == "" {
 				w.Header().Set("Content-Type", "application/json")
