@@ -10,7 +10,10 @@ import (
 
 type TherapistService interface {
 	GetTherapistBalance(ctx context.Context, therapistID string) (*domain.BalanceResponse, error)
-	GetTherapistProfile(ctx context.Context, userID string) (*domain.Therapist, error)
+	GetTherapistProfile(ctx context.Context, userID string) (*domain.TherapistProfile, error)
+	UpdateTherapistProfile(ctx context.Context, userID string, req *domain.UpdateTherapistProfileRequest) error
+	SubmitProfile(ctx context.Context, userID string) error
+	GetTherapist(ctx context.Context, userID string) (*domain.Therapist, error)
 	AdminUpdateTherapistProfile(ctx context.Context, userID string, req *domain.AdminUpdateTherapistRequest) (*domain.Therapist, error)
 	Approve(ctx context.Context, userID string) error
 	Reject(ctx context.Context, userID string, reason string) error
@@ -49,7 +52,23 @@ func (s *therapistService) GetTherapistBalance(ctx context.Context, therapistID 
 	}, nil
 }
 
-func (s *therapistService) GetTherapistProfile(ctx context.Context, userID string) (*domain.Therapist, error) {
+func (s *therapistService) GetTherapistProfile(ctx context.Context, userID string) (*domain.TherapistProfile, error) {
+	return s.repo.GetProfileByUserID(ctx, userID)
+}
+
+func (s *therapistService) UpdateTherapistProfile(ctx context.Context, userID string, req *domain.UpdateTherapistProfileRequest) error {
+	// TODO: Add LLD business validations (Section 9.3)
+	// - years_of_experience: 0..60
+	// - radius: 1..50
+	// - etc.
+	return s.repo.UpsertProfile(ctx, userID, req)
+}
+
+func (s *therapistService) SubmitProfile(ctx context.Context, userID string) error {
+	return s.repo.SubmitProfile(ctx, userID)
+}
+
+func (s *therapistService) GetTherapist(ctx context.Context, userID string) (*domain.Therapist, error) {
 	return s.repo.GetByUserID(ctx, userID)
 }
 
