@@ -1,8 +1,6 @@
 package router
 
 import (
-	"encoding/json"
-	"net/http"
 	"strings"
 	"time"
 
@@ -29,6 +27,7 @@ type Dependencies struct {
 	ExtensionRequestHandler *handler.ExtensionRequestHandler
 	GrievanceHandler        *handler.GrievanceHandler
 	DocumentHandler         *handler.DocumentHandler
+	UserHandler             *handler.UserHandler
 }
 
 func NewRouter(deps *Dependencies) *chi.Mux {
@@ -74,6 +73,13 @@ func RegisterRoutes(r *chi.Mux, deps *Dependencies) {
 		})
 
 		auth := middleware.AuthMiddleware(deps.UserRepo)
+
+		// Shared user identity endpoints (Patient, Therapist, Admin)
+		r.Route("/me", func(r chi.Router) {
+			r.Use(auth)
+			r.Get("/", deps.UserHandler.GetMe)
+			r.Patch("/", deps.UserHandler.UpdateMe)
+		})
 
 		// Patient routes
 		r.Route("/patient", func(r chi.Router) {
@@ -126,12 +132,6 @@ func RegisterRoutes(r *chi.Mux, deps *Dependencies) {
 		r.Route("/admin", func(r chi.Router) {
 			r.Use(auth)
 			r.Use(middleware.RequireRole(domain.RoleAdmin))
-
-			r.Get("/me", func(w http.ResponseWriter, r *http.Request) {
-				user := r.Context().Value(middleware.UserContextKey).(*domain.User)
-				w.Header().Set("Content-Type", "application/json")
-				json.NewEncoder(w).Encode(map[string]any{"id": user.ID, "role": user.Role, "email": user.Email}) //nolint:errcheck
-			})
 		})
 	})
 }

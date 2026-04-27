@@ -19,7 +19,7 @@ func NewUserRepository(db *pgxpool.Pool) UserRepository {
 
 func (r *userRepositoryImpl) GetByFirebaseUID(ctx context.Context, uid string) (*domain.User, error) {
 
-	query := `SELECT id, firebase_uid, name, phone, email, gender, profile_pic_url, role, is_active, created_at
+	query := `SELECT id, firebase_uid, name, phone, email, gender, date_of_birth, profile_pic_url, role, status, is_profile_completed, profile_completion_percent, is_active, created_at, updated_at
 	          FROM users WHERE firebase_uid=$1`
 
 	row := r.db.QueryRow(ctx, query, uid)
@@ -32,10 +32,15 @@ func (r *userRepositoryImpl) GetByFirebaseUID(ctx context.Context, uid string) (
 		&user.Phone,
 		&user.Email,
 		&user.Gender,
+		&user.DateOfBirth,
 		&user.ProfilePicURL,
 		&user.Role,
+		&user.Status,
+		&user.IsProfileCompleted,
+		&user.ProfileCompletionPercent,
 		&user.IsActive,
 		&user.CreatedAt,
+		&user.UpdatedAt,
 	)
 
 	if err != nil {
@@ -47,7 +52,7 @@ func (r *userRepositoryImpl) GetByFirebaseUID(ctx context.Context, uid string) (
 
 func (r *userRepositoryImpl) GetByID(ctx context.Context, id string) (*domain.User, error) {
 
-	query := `SELECT id, firebase_uid, name, phone, email, gender, profile_pic_url, role, is_active, created_at
+	query := `SELECT id, firebase_uid, name, phone, email, gender, date_of_birth, profile_pic_url, role, status, is_profile_completed, profile_completion_percent, is_active, created_at, updated_at
 	          FROM users WHERE id=$1`
 
 	row := r.db.QueryRow(ctx, query, id)
@@ -60,10 +65,15 @@ func (r *userRepositoryImpl) GetByID(ctx context.Context, id string) (*domain.Us
 		&user.Phone,
 		&user.Email,
 		&user.Gender,
+		&user.DateOfBirth,
 		&user.ProfilePicURL,
 		&user.Role,
+		&user.Status,
+		&user.IsProfileCompleted,
+		&user.ProfileCompletionPercent,
 		&user.IsActive,
 		&user.CreatedAt,
+		&user.UpdatedAt,
 	)
 
 	if err != nil {
@@ -85,7 +95,7 @@ func (r *userRepositoryImpl) findOrCreate(ctx context.Context, uid, phone string
 		INSERT INTO users (firebase_uid, phone, role)
 		VALUES ($1, $2, $3)
 		ON CONFLICT (firebase_uid) DO UPDATE SET updated_at = NOW()
-		RETURNING id, firebase_uid, name, phone, email, gender, profile_pic_url, role, is_active, created_at`
+		RETURNING id, firebase_uid, name, phone, email, gender, date_of_birth, profile_pic_url, role, status, is_profile_completed, profile_completion_percent, is_active, created_at, updated_at`
 
 	row := r.db.QueryRow(ctx, query, uid, phone, role)
 
@@ -97,10 +107,15 @@ func (r *userRepositoryImpl) findOrCreate(ctx context.Context, uid, phone string
 		&user.Phone,
 		&user.Email,
 		&user.Gender,
+		&user.DateOfBirth,
 		&user.ProfilePicURL,
 		&user.Role,
+		&user.Status,
+		&user.IsProfileCompleted,
+		&user.ProfileCompletionPercent,
 		&user.IsActive,
 		&user.CreatedAt,
+		&user.UpdatedAt,
 	)
 	if err != nil {
 		return nil, err
@@ -117,8 +132,6 @@ func (r *userRepositoryImpl) FindOrCreateTherapist(ctx context.Context, uid, pho
 	return r.findOrCreate(ctx, uid, phone, domain.RoleTherapist)
 }
 
-// UpdatePatientProfile updates name and/or gender for a patient.
-// Fields set to nil are left unchanged (COALESCE keeps the existing DB value).
 func (r *userRepositoryImpl) UpdatePatientProfile(ctx context.Context, id string, name, gender *string) (*domain.User, error) {
 	query := `
 		UPDATE users
@@ -127,7 +140,7 @@ func (r *userRepositoryImpl) UpdatePatientProfile(ctx context.Context, id string
 			gender     = COALESCE($3, gender),
 			updated_at = NOW()
 		WHERE id = $1
-		RETURNING id, firebase_uid, name, phone, email, gender, profile_pic_url, role, is_active, created_at`
+		RETURNING id, firebase_uid, name, phone, email, gender, date_of_birth, profile_pic_url, role, status, is_profile_completed, profile_completion_percent, is_active, created_at, updated_at`
 
 	row := r.db.QueryRow(ctx, query, id, name, gender)
 
@@ -139,10 +152,55 @@ func (r *userRepositoryImpl) UpdatePatientProfile(ctx context.Context, id string
 		&user.Phone,
 		&user.Email,
 		&user.Gender,
+		&user.DateOfBirth,
 		&user.ProfilePicURL,
 		&user.Role,
+		&user.Status,
+		&user.IsProfileCompleted,
+		&user.ProfileCompletionPercent,
 		&user.IsActive,
 		&user.CreatedAt,
+		&user.UpdatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	return &user, nil
+}
+
+func (r *userRepositoryImpl) UpdateSharedProfile(ctx context.Context, id string, req *domain.UpdateUserProfileRequest) (*domain.User, error) {
+	query := `
+		UPDATE users
+		SET
+			name            = COALESCE($2, name),
+			email           = COALESCE($3, email),
+			gender          = COALESCE($4, gender),
+			date_of_birth   = COALESCE($5::date, date_of_birth),
+			profile_pic_url = COALESCE($6, profile_pic_url),
+			updated_at      = NOW()
+		WHERE id = $1
+		RETURNING id, firebase_uid, name, phone, email, gender, date_of_birth, profile_pic_url, role, status, is_profile_completed, profile_completion_percent, is_active, created_at, updated_at`
+
+	row := r.db.QueryRow(ctx, query, id, req.FullName, req.Email, req.Gender, req.DateOfBirth, req.ProfilePhotoURL)
+
+	var user domain.User
+	err := row.Scan(
+		&user.ID,
+		&user.FirebaseUID,
+		&user.Name,
+		&user.Phone,
+		&user.Email,
+		&user.Gender,
+		&user.DateOfBirth,
+		&user.ProfilePicURL,
+		&user.Role,
+		&user.Status,
+		&user.IsProfileCompleted,
+		&user.ProfileCompletionPercent,
+		&user.IsActive,
+		&user.CreatedAt,
+		&user.UpdatedAt,
 	)
 	if err != nil {
 		return nil, err

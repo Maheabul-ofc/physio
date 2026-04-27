@@ -13,4 +13,5 @@ type UserRepository interface {
 	FindOrCreatePatient(ctx context.Context, uid, phone string) (*domain.User, error)
 	FindOrCreateTherapist(ctx context.Context, uid, phone string) (*domain.User, error)
 	UpdatePatientProfile(ctx context.Context, id string, name, gender *string) (*domain.User, error)
+	UpdateSharedProfile(ctx context.Context, id string, req *domain.UpdateUserProfileRequest) (*domain.User, error)
 }
