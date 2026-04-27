@@ -110,7 +110,22 @@ func RegisterRoutes(r *chi.Mux, deps *Dependencies) {
 			r.Get("/treatment-plans/active", deps.TreatmentPlanHandler.GetActivePlans)
 			r.Get("/grievances", deps.GrievanceHandler.List)
 			r.Post("/grievances", deps.GrievanceHandler.Create)
-			r.Post("/documents", deps.DocumentHandler.Upload)
+		})
+
+		// Therapist Profile routes
+		r.Route("/therapist-profile", func(r chi.Router) {
+			r.Use(auth)
+			r.Use(middleware.RequireRole(domain.RoleTherapist))
+
+			r.Get("/me", deps.TherapistHandler.GetProfile)
+			r.Patch("/me", deps.TherapistHandler.UpdateProfile)
+			r.Post("/me/submit", deps.TherapistHandler.SubmitProfile)
+
+			r.Route("/me/documents", func(r chi.Router) {
+				r.Get("/", deps.DocumentHandler.List)
+				r.Post("/", deps.DocumentHandler.Upload)
+				r.Delete("/{documentId}", deps.DocumentHandler.Delete)
+			})
 		})
 
 		// Admin routes

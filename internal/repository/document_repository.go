@@ -8,4 +8,6 @@ import (
 
 type DocumentRepository interface {
 	Create(ctx context.Context, doc *domain.TherapistDocument) error
+	ListByProfileID(ctx context.Context, profileID string) ([]*domain.TherapistDocument, error)
+	DeleteById(ctx context.Context, id string) error
 }
