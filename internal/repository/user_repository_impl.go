@@ -208,3 +208,43 @@ func (r *userRepositoryImpl) UpdateSharedProfile(ctx context.Context, id string,
 
 	return &user, nil
 }
+
+func (r *userRepositoryImpl) AdminUpdate(ctx context.Context, id string, req *domain.AdminUpdateUserRequest) (*domain.User, error) {
+	query := `
+		UPDATE users
+		SET
+			name                 = COALESCE($2, name),
+			email                = COALESCE($3, email),
+			role                 = COALESCE($4, role),
+			status               = COALESCE($5, status),
+			is_profile_completed = COALESCE($6, is_profile_completed),
+			updated_at           = NOW()
+		WHERE id = $1
+		RETURNING id, firebase_uid, name, phone, email, gender, date_of_birth, profile_pic_url, role, status, is_profile_completed, profile_completion_percent, is_active, created_at, updated_at`
+
+	row := r.db.QueryRow(ctx, query, id, req.FullName, req.Email, req.Role, req.Status, req.IsProfileCompleted)
+
+	var user domain.User
+	err := row.Scan(
+		&user.ID,
+		&user.FirebaseUID,
+		&user.Name,
+		&user.Phone,
+		&user.Email,
+		&user.Gender,
+		&user.DateOfBirth,
+		&user.ProfilePicURL,
+		&user.Role,
+		&user.Status,
+		&user.IsProfileCompleted,
+		&user.ProfileCompletionPercent,
+		&user.IsActive,
+		&user.CreatedAt,
+		&user.UpdatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	return &user, nil
+}

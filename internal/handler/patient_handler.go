@@ -6,6 +6,7 @@ import (
 	"github.com/elvis902/physio-backend/internal/domain"
 	"github.com/elvis902/physio-backend/internal/middleware"
 	"github.com/elvis902/physio-backend/internal/service"
+	"github.com/go-chi/chi/v5"
 )
 
 type PatientHandler struct {
@@ -64,4 +65,20 @@ func (h *PatientHandler) UpdateProfileDetails(w http.ResponseWriter, r *http.Req
 	}
 
 	writeJSON(w, http.StatusOK, updated)
+}
+
+func (h *PatientHandler) AdminGetProfile(w http.ResponseWriter, r *http.Request) {
+	userID := chi.URLParam(r, "userId")
+	if userID == "" {
+		writeJSON(w, http.StatusBadRequest, H{"error": "user id is required"})
+		return
+	}
+
+	profile, err := h.patientService.GetPatientProfile(r.Context(), userID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, H{"error": err.Error()})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, profile)
 }

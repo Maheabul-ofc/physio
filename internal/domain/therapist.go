@@ -42,24 +42,45 @@ const (
 )
 
 type Therapist struct {
-	ID                string
-	UserID            string
-	Name              string
-	Gender            string
-	AddressText       string
-	Latitude          *float64
-	Longitude         *float64
-	Qualification     string
-	TherapyType       TherapyType
-	CommissionProfile CommissionProfile
-	UnfulfilledCount  int
-	ProfilePictureURL *string
-	ExperienceYears   int
-	Status            TherapistStatus
-	RejectReason      *string
-	Availability      Availability
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
+	ID                     string
+	UserID                 string
+	Name                   string
+	Gender                 string
+	AddressText            string
+	Latitude               *float64
+	Longitude              *float64
+	Qualification          string
+	TherapyType            TherapyType
+	CommissionProfile      CommissionProfile
+	UnfulfilledCount       int
+	ProfilePictureURL      *string
+	ExperienceYears        int
+	Status                 TherapistStatus
+	RejectReason           *string
+	Availability           Availability
+	IsVerified             bool
+	IsVisibleForMatching   bool
+	IsAcceptingNewPatients bool
+	InternalNotes          *string
+	CreatedAt              time.Time
+	UpdatedAt              time.Time
+}
+
+type AdminUpdateTherapistRequest struct {
+	Status                 *TherapistStatus `json:"status"`
+	IsVerified             *bool            `json:"is_verified"`
+	IsVisibleForMatching   *bool            `json:"is_visible_for_matching"`
+	IsAcceptingNewPatients *bool            `json:"is_accepting_new_patients"`
+	InternalNotes          *string          `json:"internal_notes"`
+	CommissionProfile      *string          `json:"commission_profile"`
+}
+
+type AdminRejectTherapistRequest struct {
+	Reason string `json:"reason"`
+}
+
+type AdminSuspendTherapistRequest struct {
+	Reason string `json:"reason"`
 }
 
 // TherapistProfile represents the detailed profile response required by the LLD

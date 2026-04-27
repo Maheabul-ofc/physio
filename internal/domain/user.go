@@ -54,6 +54,15 @@ type UpdateUserProfileRequest struct {
 	ProfilePhotoURL *string `json:"profile_photo_url"`
 }
 
+// AdminUpdateUserRequest represents the payload for PATCH /v1/admin/users/{userId}
+type AdminUpdateUserRequest struct {
+	FullName           *string `json:"full_name"`
+	Email              *string `json:"email"`
+	Role               *Role   `json:"role"`
+	Status             *string `json:"status"`
+	IsProfileCompleted *bool   `json:"is_profile_completed"`
+}
+
 func (u *User) IsTherapist() bool {
 	return u.Role == RoleTherapist
 }

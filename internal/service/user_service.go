@@ -12,6 +12,7 @@ import (
 type UserService interface {
 	GetUserProfile(ctx context.Context, userID string) (*domain.UserProfile, error)
 	UpdateUserProfile(ctx context.Context, userID string, req *domain.UpdateUserProfileRequest) (*domain.UserProfile, error)
+	AdminUpdateUser(ctx context.Context, userID string, req *domain.AdminUpdateUserRequest) (*domain.UserProfile, error)
 }
 
 type userService struct {
@@ -53,6 +54,25 @@ func (s *userService) UpdateUserProfile(ctx context.Context, userID string, req 
 	}
 
 	updatedUser, err := s.userRepo.UpdateSharedProfile(ctx, userID, req)
+	if err != nil {
+		return nil, err
+	}
+
+	return s.mapToProfile(updatedUser), nil
+}
+
+func (s *userService) AdminUpdateUser(ctx context.Context, userID string, req *domain.AdminUpdateUserRequest) (*domain.UserProfile, error) {
+	if req.FullName == nil && req.Email == nil && req.Role == nil && req.Status == nil && req.IsProfileCompleted == nil {
+		return nil, errors.New("at least one field is required for update")
+	}
+
+	if req.Email != nil && *req.Email != "" {
+		if len(*req.Email) < 3 {
+			return nil, errors.New("invalid email format")
+		}
+	}
+
+	updatedUser, err := s.userRepo.AdminUpdate(ctx, userID, req)
 	if err != nil {
 		return nil, err
 	}
