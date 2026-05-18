@@ -4,30 +4,36 @@ import (
 	"strings"
 	"time"
 
-	"github.com/elvis902/physio-backend/internal/domain"
-	"github.com/elvis902/physio-backend/internal/handler"
-	"github.com/elvis902/physio-backend/internal/middleware"
-	"github.com/elvis902/physio-backend/internal/repository"
 	"github.com/go-chi/chi/v5"
 	chiMiddleware "github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/cors"
+	auth "github.com/elvis902/physio-backend/internal/modules/auth"
+	fileupload "github.com/elvis902/physio-backend/internal/modules/fileupload"
+	health "github.com/elvis902/physio-backend/internal/modules/health"
+	user "github.com/elvis902/physio-backend/internal/modules/user"
+	patient "github.com/elvis902/physio-backend/internal/modules/patient"
+	therapist "github.com/elvis902/physio-backend/internal/modules/therapist"
+	booking "github.com/elvis902/physio-backend/internal/modules/booking"
+	treatment "github.com/elvis902/physio-backend/internal/modules/treatment"
+	session "github.com/elvis902/physio-backend/internal/modules/session"
+	support "github.com/elvis902/physio-backend/internal/modules/support"
 )
 
 // Dependencies holds all handlers and shared dependencies for the router.
 // Add new handlers here as the app grows — no function signature changes needed.
 type Dependencies struct {
-	HealthHandler           *handler.HealthHandler
-	AuthHandler             *handler.AuthHandler
-	PatientHandler          *handler.PatientHandler
-	BookingHandler          *handler.BookingHandler
-	TreatmentPlanHandler    *handler.TreatmentPlanHandler
-	TherapistHandler        *handler.TherapistHandler
-	UserRepo                repository.UserRepository
+	HealthHandler           *health.HealthHandler
+	ModularAuthHandler      *auth.AuthHandler
+	FileUploadHandler       *fileupload.DocumentHandler
+	ModularUserHandler      *user.UserHandler
+	ModularPatientHandler   *patient.PatientHandler
+	ModularTherapistHandler *therapist.TherapistHandler
+	ModularBookingHandler   *booking.BookingHandler
+	ModularTreatmentHandler *treatment.TreatmentHandler
+	ModularSessionHandler   *session.SessionHandler
+	ModularSupportHandler   *support.SupportHandler
+	UserRepo                user.UserRepository
 	AllowedOrigins          string
-	ExtensionRequestHandler *handler.ExtensionRequestHandler
-	GrievanceHandler        *handler.GrievanceHandler
-	DocumentHandler         *handler.DocumentHandler
-	UserHandler             *handler.UserHandler
 }
 
 func NewRouter(deps *Dependencies) *chi.Mux {
@@ -64,94 +70,17 @@ func RegisterRoutes(r *chi.Mux, deps *Dependencies) {
 
 	// Version 1 API group
 	r.Route("/v1", func(r chi.Router) {
-		// Public auth endpoints — no middleware
-		r.Route("/auth", func(r chi.Router) {
-			r.Post("/patient/session", deps.AuthHandler.PatientSession)
-			r.Post("/therapist/session", deps.AuthHandler.TherapistSession)
-			r.Post("/admin/session", deps.AuthHandler.AdminSession)
-			r.Post("/logout", deps.AuthHandler.Logout) // works for all roles
-		})
+		authMiddleware := user.AuthMiddleware(deps.UserRepo)
 
-		auth := middleware.AuthMiddleware(deps.UserRepo)
-
-		// Shared user identity endpoints (Patient, Therapist, Admin)
-		r.Route("/me", func(r chi.Router) {
-			r.Use(auth)
-			r.Get("/", deps.UserHandler.GetMe)
-			r.Patch("/", deps.UserHandler.UpdateMe)
-		})
-
-		// Patient routes
-		r.Route("/patient", func(r chi.Router) {
-			r.Use(auth)
-			r.Use(middleware.RequireRole(domain.RolePatient))
-
-			r.Get("/saved-addresses", deps.PatientHandler.GetSavedAddresses)
-			r.Get("/booking-requests", deps.BookingHandler.ListBookingRequests)
-			r.Post("/booking-requests", deps.BookingHandler.CreateBookingRequest)
-			r.Get("/booking-requests/{id}", deps.BookingHandler.GetBooking)
-			r.Get("/treatment-plans/{id}", deps.TreatmentPlanHandler.GetTreatmentPlan)
-			r.Post("/treatment-plans/{id}/pause", deps.TreatmentPlanHandler.PauseTreatmentPlan)
-			r.Post("/treatment-plans/{id}/resume", deps.TreatmentPlanHandler.ResumeTreatmentPlan)
-			r.Post("/treatment-plans/{id}/cancel", deps.TreatmentPlanHandler.CancelTreatmentPlan)
-			r.Post("/treatment-plans/{id}/extension-request", deps.TreatmentPlanHandler.CreateExtensionRequest)
-		})
-
-		// Patient Profile routes
-		r.Route("/patient-profile", func(r chi.Router) {
-			r.Use(auth)
-			r.Use(middleware.RequireRole(domain.RolePatient))
-
-			r.Get("/me", deps.PatientHandler.GetProfile)
-			r.Patch("/me", deps.PatientHandler.UpdateProfileDetails)
-		})
-
-		// Therapist routes
-		r.Route("/therapist", func(r chi.Router) {
-			r.Use(auth)
-			r.Use(middleware.RequireRole(domain.RoleTherapist))
-
-			r.Get("/me/balance", deps.TherapistHandler.GetBalance)
-			r.Get("/treatment-plans/stats", deps.TreatmentPlanHandler.GetStats)
-			r.Post("/extension-requests/{id}/respond", deps.ExtensionRequestHandler.RespondToRequest)
-			r.Get("/treatment-plans/active", deps.TreatmentPlanHandler.GetActivePlans)
-			r.Get("/grievances", deps.GrievanceHandler.List)
-			r.Post("/grievances", deps.GrievanceHandler.Create)
-		})
-
-		// Therapist Profile routes
-		r.Route("/therapist-profile", func(r chi.Router) {
-			r.Use(auth)
-			r.Use(middleware.RequireRole(domain.RoleTherapist))
-
-			r.Get("/me", deps.TherapistHandler.GetProfile)
-			r.Patch("/me", deps.TherapistHandler.UpdateProfile)
-			r.Post("/me/submit", deps.TherapistHandler.SubmitProfile)
-
-			r.Route("/me/documents", func(r chi.Router) {
-				r.Get("/", deps.DocumentHandler.List)
-				r.Post("/", deps.DocumentHandler.Upload)
-				r.Delete("/{documentId}", deps.DocumentHandler.Delete)
-			})
-		})
-
-		// Admin routes
-		r.Route("/admin", func(r chi.Router) {
-			r.Use(auth)
-			r.Use(middleware.RequireRole(domain.RoleAdmin))
-
-			r.Get("/users/{userId}", deps.UserHandler.AdminGetByID)
-			r.Patch("/users/{userId}", deps.UserHandler.AdminUpdate)
-
-			// Patient Profile Admin
-			r.Get("/patient-profiles/{userId}", deps.PatientHandler.AdminGetProfile)
-
-			// Therapist Profile Admin
-			r.Get("/therapist-profiles/{userId}", deps.TherapistHandler.AdminGetProfile)
-			r.Patch("/therapist-profiles/{userId}", deps.TherapistHandler.AdminUpdateProfileDetails)
-			r.Post("/therapist-profiles/{userId}/approve", deps.TherapistHandler.AdminApprove)
-			r.Post("/therapist-profiles/{userId}/reject", deps.TherapistHandler.AdminReject)
-			r.Post("/therapist-profiles/{userId}/suspend", deps.TherapistHandler.AdminSuspend)
-		})
+		// Modular Module Routes
+		auth.RegisterRoutes(r, deps.ModularAuthHandler)
+		user.RegisterRoutes(r, deps.ModularUserHandler, authMiddleware)
+		patient.RegisterRoutes(r, deps.ModularPatientHandler, authMiddleware)
+		therapist.RegisterRoutes(r, deps.ModularTherapistHandler, authMiddleware)
+		booking.RegisterRoutes(r, deps.ModularBookingHandler, authMiddleware)
+		treatment.RegisterRoutes(r, deps.ModularTreatmentHandler, authMiddleware)
+		session.RegisterRoutes(r, deps.ModularSessionHandler, authMiddleware)
+		support.RegisterRoutes(r, deps.ModularSupportHandler, authMiddleware)
+		fileupload.RegisterRoutes(r, deps.FileUploadHandler, authMiddleware)
 	})
 }
