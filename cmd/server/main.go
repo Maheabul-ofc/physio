@@ -10,14 +10,21 @@ import (
 	"time"
 
 	"github.com/elvis902/physio-backend/internal/config"
-	"github.com/elvis902/physio-backend/internal/handler"
 	"github.com/elvis902/physio-backend/internal/infrastructure/database"
 	"github.com/elvis902/physio-backend/internal/infrastructure/firebase"
-	"github.com/elvis902/physio-backend/internal/repository"
 	"github.com/elvis902/physio-backend/internal/router"
-	"github.com/elvis902/physio-backend/internal/service"
-	"github.com/elvis902/physio-backend/internal/storage"
-	"github.com/elvis902/physio-backend/internal/worker"
+
+	auth "github.com/elvis902/physio-backend/internal/modules/auth"
+	user "github.com/elvis902/physio-backend/internal/modules/user"
+	patient "github.com/elvis902/physio-backend/internal/modules/patient"
+	therapist "github.com/elvis902/physio-backend/internal/modules/therapist"
+	booking "github.com/elvis902/physio-backend/internal/modules/booking"
+	matching "github.com/elvis902/physio-backend/internal/modules/matching"
+	treatment "github.com/elvis902/physio-backend/internal/modules/treatment"
+	session "github.com/elvis902/physio-backend/internal/modules/session"
+	support "github.com/elvis902/physio-backend/internal/modules/support"
+	fileupload "github.com/elvis902/physio-backend/internal/modules/fileupload"
+	health "github.com/elvis902/physio-backend/internal/modules/health"
 )
 
 func main() {
@@ -34,55 +41,56 @@ func main() {
 	// Initialize Firebase (must be before services that use it)
 	firebase.InitFirebase("configs/firebase-service-account.json")
 
-	// Initialize repositories
-	userRepo := repository.NewUserRepository(pool)
-	addressRepo := repository.NewAddressRepository(pool)
-	bookingRepo := repository.NewBookingRepository(pool)
-	treatmentPlanRepo := repository.NewTreatmentPlanRepository(pool)
-	sessionRepo := repository.NewSessionRepository(pool)
-	extensionRequestRepo := repository.NewExtensionRequestRepository(pool)
-	therapistRepo := repository.NewTherapistRepository(pool)
-	grievanceRepo := repository.NewGrievanceRepository(pool)
-	documentRepo := repository.NewDocumentRepository(pool)
-	patientRepo := repository.NewPatientRepository(pool)
+	// Initialize Modular Repositories
+	modularUserRepo := user.NewUserRepository(pool)
+	modularPatientRepo := patient.NewPatientRepository(pool)
+	modularAddressRepo := patient.NewAddressRepository(pool)
+	modularTherapistRepo := therapist.NewTherapistRepository(pool)
+	modularBookingRepo := booking.NewBookingRepository(pool)
+	modularMatchingRepo := matching.NewMatchingRepository(pool)
+	modularTreatmentRepo := treatment.NewTreatmentRepository(pool)
+	modularSessionRepo := session.NewSessionRepository(pool)
+	modularSupportRepo := support.NewSupportRepository(pool)
+	modularFileUploadRepo := fileupload.NewDocumentRepository(pool)
 
-	// Initialize services
-	authService := service.NewAuthService(userRepo)
-	patientService := service.NewPatientService(userRepo, addressRepo, patientRepo)
-	bookingService := service.NewBookingService(pool, bookingRepo, addressRepo)
-	matchingService := service.NewMatchingService(pool, bookingRepo, treatmentPlanRepo, sessionRepo)
-	therapistService := service.NewTherapistService(therapistRepo)
-	treatmentPlanService := service.NewTreatmentPlanService(treatmentPlanRepo, sessionRepo, userRepo, extensionRequestRepo, therapistRepo)
-	grievanceService := service.NewGrievanceService(grievanceRepo)
-	extensionRequestService := service.NewExtensionRequestService(extensionRequestRepo, treatmentPlanRepo)
-	documentService := service.NewDocumentService(documentRepo, therapistRepo, storage.NewLocalStorage())
+	// Initialize Modular Services
+	modularAuthService := auth.NewAuthService(modularUserRepo)
+	modularUserService := user.NewUserService(modularUserRepo)
+	modularPatientService := patient.NewPatientService(modularPatientRepo, modularAddressRepo)
+	modularTherapistService := therapist.NewTherapistService(modularTherapistRepo)
+	modularBookingService := booking.NewBookingService(pool, modularBookingRepo, modularAddressRepo)
+	modularMatchingService := matching.NewMatchingService(pool, modularMatchingRepo, modularBookingRepo, modularTreatmentRepo, modularSessionRepo)
+	modularSessionService := session.NewSessionService(modularSessionRepo)
+	modularTreatmentService := treatment.NewTreatmentService(modularTreatmentRepo, modularSessionRepo, modularUserRepo)
+	modularSupportService := support.NewSupportService(modularSupportRepo)
+	modularFileUploadService := fileupload.NewDocumentService(modularFileUploadRepo, modularTherapistRepo)
 
-	userService := service.NewUserService(userRepo)
+	// Initialize Modular Handlers
+	healthHandler := health.NewHealthHandler(pool)
+	modularAuthHandler := auth.NewAuthHandler(modularAuthService)
+	modularUserHandler := user.NewUserHandler(modularUserService)
+	modularPatientHandler := patient.NewPatientHandler(modularPatientService)
+	modularTherapistHandler := therapist.NewTherapistHandler(modularTherapistService)
+	modularBookingHandler := booking.NewBookingHandler(modularBookingService)
+	modularTreatmentHandler := treatment.NewTreatmentHandler(modularTreatmentService)
+	modularSessionHandler := session.NewSessionHandler(modularSessionService)
+	modularSupportHandler := support.NewSupportHandler(modularSupportService)
+	modularFileUploadHandler := fileupload.NewDocumentHandler(modularFileUploadService)
 
-	// Initialize handlers
-	healthHandler := handler.NewHealthHandler(pool)
-	authHandler := handler.NewAuthHandler(authService)
-	patientHandler := handler.NewPatientHandler(patientService)
-	bookingHandler := handler.NewBookingHandler(bookingService)
-	treatmentPlanHandler := handler.NewTreatmentPlanHandler(treatmentPlanService)
-	therapistHandler := handler.NewTherapistHandler(therapistService)
-	grievanceHandler := handler.NewGrievanceHandler(grievanceService)
-	extensionRequestHandler := handler.NewExtensionRequestHandler(extensionRequestService)
-	documentHandler := handler.NewDocumentHandler(documentService)
-	userHandler := handler.NewUserHandler(userService)
-
+	// Initialize Router
 	r := router.NewRouter(&router.Dependencies{
 		HealthHandler:           healthHandler,
-		AuthHandler:             authHandler,
-		PatientHandler:          patientHandler,
-		BookingHandler:          bookingHandler,
-		TreatmentPlanHandler:    treatmentPlanHandler,
-		TherapistHandler:        therapistHandler,
-		GrievanceHandler:        grievanceHandler,
-		ExtensionRequestHandler: extensionRequestHandler,
-		DocumentHandler:         documentHandler,
-		UserHandler:             userHandler,
-		UserRepo:                userRepo,
+		ModularAuthHandler:      modularAuthHandler,
+		ModularUserHandler:      modularUserHandler,
+		ModularPatientHandler:   modularPatientHandler,
+		ModularTherapistHandler: modularTherapistHandler,
+		ModularBookingHandler:   modularBookingHandler,
+		ModularTreatmentHandler: modularTreatmentHandler,
+		ModularSessionHandler:   modularSessionHandler,
+		ModularSupportHandler:   modularSupportHandler,
+		FileUploadHandler:       modularFileUploadHandler,
+		UserRepo:                modularUserRepo,
+		AllowedOrigins:          cfg.AllowedOrigins,
 	})
 
 	srv := &http.Server{
@@ -93,8 +101,9 @@ func main() {
 	// Start matching worker in background goroutine
 	workerCtx, workerCancel := context.WithCancel(context.Background())
 	defer workerCancel()
-	matchingWorker := worker.NewMatchingWorker(matchingService, 10*time.Second)
-	go matchingWorker.Run(workerCtx)
+
+	modularMatchingWorker := matching.NewMatchingWorker(modularMatchingService, 10*time.Second)
+	go modularMatchingWorker.Run(workerCtx)
 
 	// Run HTTP server in goroutine
 	go func() {
