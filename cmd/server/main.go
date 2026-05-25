@@ -13,6 +13,7 @@ import (
 	"github.com/elvis902/physio-backend/internal/handler"
 	"github.com/elvis902/physio-backend/internal/infrastructure/database"
 	"github.com/elvis902/physio-backend/internal/infrastructure/firebase"
+	"github.com/elvis902/physio-backend/internal/modules/fileupload"
 	"github.com/elvis902/physio-backend/internal/repository"
 	"github.com/elvis902/physio-backend/internal/router"
 	"github.com/elvis902/physio-backend/internal/service"
@@ -46,6 +47,32 @@ func main() {
 	documentRepo := repository.NewDocumentRepository(pool)
 	patientRepo := repository.NewPatientRepository(pool)
 
+	// Initialize S3/Local Client Wrapper
+	var storageClient fileupload.S3Client
+	if cfg.StorageProvider == "S3" {
+		var s3err error
+		storageClient, s3err = fileupload.NewS3Client(cfg.AWSRegion, cfg.AWSBucketName, cfg.AWSAccessKeyID, cfg.AWSSecretAccessKey)
+		if s3err != nil {
+			log.Fatalf("Failed to initialize S3 Storage Client: %v", s3err)
+		}
+	} else {
+		var localErr error
+		storageClient, localErr = fileupload.NewLocalClient(cfg.LocalStorageDir, cfg.LocalStorageURL)
+		if localErr != nil {
+			log.Fatalf("Failed to initialize Local Storage Client: %v", localErr)
+		}
+	}
+
+	// Initialize File Upload Module Components
+	fileUploadRepo := fileupload.NewRepository(pool)
+	fileUploadService := fileupload.NewService(fileUploadRepo, storageClient, fileupload.ServiceConfig{
+		BucketName:           cfg.AWSBucketName,
+		Environment:          cfg.Environment,
+		PresignExpiryMinutes: cfg.PresignExpiryMinutes,
+		RetentionDays:        cfg.RetentionDays,
+	})
+	fileUploadHandler := fileupload.NewHandler(fileUploadService)
+
 	// Initialize services
 	authService := service.NewAuthService(userRepo)
 	patientService := service.NewPatientService(userRepo, addressRepo, patientRepo)
@@ -55,7 +82,7 @@ func main() {
 	treatmentPlanService := service.NewTreatmentPlanService(treatmentPlanRepo, sessionRepo, userRepo, extensionRequestRepo, therapistRepo)
 	grievanceService := service.NewGrievanceService(grievanceRepo)
 	extensionRequestService := service.NewExtensionRequestService(extensionRequestRepo, treatmentPlanRepo)
-	documentService := service.NewDocumentService(documentRepo, therapistRepo, storage.NewLocalStorage())
+	documentService := service.NewDocumentService(documentRepo, therapistRepo, storage.NewBridgeStorage(storageClient, cfg.AWSBucketName, cfg.Environment))
 
 	userService := service.NewUserService(userRepo)
 
@@ -83,6 +110,9 @@ func main() {
 		DocumentHandler:         documentHandler,
 		UserHandler:             userHandler,
 		UserRepo:                userRepo,
+		AllowedOrigins:          cfg.AllowedOrigins,
+		FileUploadHandler:       fileUploadHandler,
+		LocalStorageDir:         cfg.LocalStorageDir,
 	})
 
 	srv := &http.Server{

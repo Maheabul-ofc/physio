@@ -7,6 +7,7 @@ import (
 	"github.com/elvis902/physio-backend/internal/domain"
 	"github.com/elvis902/physio-backend/internal/handler"
 	"github.com/elvis902/physio-backend/internal/middleware"
+	"github.com/elvis902/physio-backend/internal/modules/fileupload"
 	"github.com/elvis902/physio-backend/internal/repository"
 	"github.com/go-chi/chi/v5"
 	chiMiddleware "github.com/go-chi/chi/v5/middleware"
@@ -28,6 +29,8 @@ type Dependencies struct {
 	GrievanceHandler        *handler.GrievanceHandler
 	DocumentHandler         *handler.DocumentHandler
 	UserHandler             *handler.UserHandler
+	FileUploadHandler       *fileupload.Handler
+	LocalStorageDir         string
 }
 
 func NewRouter(deps *Dependencies) *chi.Mux {
@@ -73,6 +76,9 @@ func RegisterRoutes(r *chi.Mux, deps *Dependencies) {
 		})
 
 		auth := middleware.AuthMiddleware(deps.UserRepo)
+
+		// CMGC-Style Unified File Upload routes
+		fileupload.RegisterRoutes(r, deps.FileUploadHandler, auth, deps.LocalStorageDir)
 
 		// Shared user identity endpoints (Patient, Therapist, Admin)
 		r.Route("/me", func(r chi.Router) {
