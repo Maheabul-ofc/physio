@@ -7,7 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/elvis902/physio-backend/internal/logger"
+	"go.uber.org/zap"
 )
+
+// ─── General-Purpose localClient (implements S3Client) ───────────────────────
 
 // localClient implements S3Client using the local filesystem.
 // This is strictly for local development without AWS credentials.
@@ -58,4 +63,30 @@ func (c *localClient) Delete(ctx context.Context, key string) error {
 		return fmt.Errorf("localclient.Delete: %w", err)
 	}
 	return nil
+}
+
+// ─── Therapist Specialized LocalClient ───────────────────────────────────────
+
+type LocalClient struct {
+	uploadDir string
+}
+
+func NewBasicLocalClient() *LocalClient {
+	return &LocalClient{
+		uploadDir: "./uploads",
+	}
+}
+
+func (l *LocalClient) Save(fileName string, content []byte) (string, error) {
+	if err := os.MkdirAll(l.uploadDir, 0755); err != nil {
+		return "", fmt.Errorf("failed to create upload directory: %w", err)
+	}
+
+	filePath := filepath.Join(l.uploadDir, fileName)
+	if err := os.WriteFile(filePath, content, 0644); err != nil {
+		return "", fmt.Errorf("failed to write file to local storage: %w", err)
+	}
+
+	logger.Info("File saved to local storage", zap.String("path", filePath))
+	return fmt.Sprintf("/uploads/%s", fileName), nil
 }

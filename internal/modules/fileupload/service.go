@@ -1,10 +1,4 @@
-// Package fileupload — business logic for file upload operations.
-//
-// Layer rules:
-//   - Call repository methods for all DB access.
-//   - Call S3Client for all object-storage operations.
-//   - Apply access-control, validation, and state transitions here.
-//   - Never touch http.Request / http.ResponseWriter.
+// Package fileupload — business logic for general file and therapist document upload operations.
 package fileupload
 
 import (
@@ -19,10 +13,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/elvis902/physio-backend/internal/logger"
+	"github.com/elvis902/physio-backend/internal/modules/therapist"
 	"github.com/google/uuid"
+	"go.uber.org/zap"
 )
 
-// ─── Service Interface ───────────────────────────────────────────────────────
+// ─── General-Purpose File Upload Service ─────────────────────────────────────
 
 // Service defines the contract for the file upload module.
 type Service interface {
@@ -54,8 +51,6 @@ type ServiceConfig struct {
 	RetentionDays        int // days to keep soft-deleted files before S3 cleanup
 }
 
-// ─── Implementation ──────────────────────────────────────────────────────────
-
 type service struct {
 	repo Repository
 	s3   S3Client
@@ -66,8 +61,6 @@ type service struct {
 func NewService(repo Repository, s3 S3Client, cfg ServiceConfig) Service {
 	return &service{repo: repo, s3: s3, cfg: cfg}
 }
-
-// ── Upload ────────────────────────────────────────────────────────────────────
 
 func (s *service) Upload(
 	ctx context.Context,
@@ -187,8 +180,6 @@ func (s *service) Upload(
 	return toFileMetadataResponse(saved), nil
 }
 
-// ── GetMetadata ───────────────────────────────────────────────────────────────
-
 func (s *service) GetMetadata(ctx context.Context, userID, role, fileID string) (*FileMetadataResponse, error) {
 	f, err := s.repo.GetByID(ctx, fileID)
 	if err != nil {
@@ -204,8 +195,6 @@ func (s *service) GetMetadata(ctx context.Context, userID, role, fileID string) 
 
 	return toFileMetadataResponse(f), nil
 }
-
-// ── GenerateDownloadURL ───────────────────────────────────────────────────────
 
 func (s *service) GenerateDownloadURL(ctx context.Context, userID, role, fileID string) (*DownloadURLResponse, error) {
 	f, err := s.repo.GetByID(ctx, fileID)
@@ -235,8 +224,6 @@ func (s *service) GenerateDownloadURL(ctx context.Context, userID, role, fileID 
 		ExpiresAt: time.Now().UTC().Add(expiry).Format(time.RFC3339),
 	}, nil
 }
-
-// ── Replace ───────────────────────────────────────────────────────────────────
 
 func (s *service) Replace(
 	ctx context.Context,
@@ -270,8 +257,6 @@ func (s *service) Replace(
 		existing.FileCategory, existing.EntityType, derefString(existing.EntityID))
 }
 
-// ── SoftDelete ────────────────────────────────────────────────────────────────
-
 func (s *service) SoftDelete(ctx context.Context, userID, role, fileID string) error {
 	f, err := s.repo.GetByID(ctx, fileID)
 	if err != nil {
@@ -295,8 +280,6 @@ func (s *service) SoftDelete(ctx context.Context, userID, role, fileID string) e
 	)
 	return nil
 }
-
-// ── CleanupExpired ────────────────────────────────────────────────────────────
 
 func (s *service) CleanupExpired(ctx context.Context) (int, error) {
 	files, err := s.repo.ListExpiredDeleted(ctx, s.cfg.RetentionDays)
@@ -337,7 +320,6 @@ func (s *service) CleanupExpired(ctx context.Context) (int, error) {
 
 // ─── Access Control Helpers ──────────────────────────────────────────────────
 
-// checkUploadPermission validates whether a role is allowed to upload a given category.
 func (s *service) checkUploadPermission(role string, category FileCategory) error {
 	switch role {
 	case "PATIENT":
@@ -371,7 +353,6 @@ func (s *service) checkUploadPermission(role string, category FileCategory) erro
 	return nil
 }
 
-// checkReadPermission validates whether a user can read/download a file.
 func (s *service) checkReadPermission(userID, role string, f *FileUpload) error {
 	// Admins can access all files
 	if role == "ADMIN" {
@@ -391,7 +372,6 @@ func (s *service) checkReadPermission(userID, role string, f *FileUpload) error 
 	return fmt.Errorf("%w: you do not have access to this file", ErrPermissionDenied)
 }
 
-// checkWritePermission validates whether a user can modify (replace/delete) a file.
 func (s *service) checkWritePermission(userID, role string, f *FileUpload) error {
 	// Admins can modify any file
 	if role == "ADMIN" {
@@ -408,9 +388,7 @@ func (s *service) checkWritePermission(userID, role string, f *FileUpload) error
 
 // ─── Utility Helpers ─────────────────────────────────────────────────────────
 
-// buildStorageKey constructs the S3 object key following the LLD folder structure.
 func buildStorageKey(env string, category FileCategory, entityType, entityID, storedName string) string {
-	// Map category → S3 folder prefix
 	var folder string
 	switch category {
 	case FileCategoryProfileImage:
@@ -432,20 +410,15 @@ func buildStorageKey(env string, category FileCategory, entityType, entityID, st
 	return fmt.Sprintf("%s/%s/%s/%s", env, folder, entityPart, storedName)
 }
 
-// detectMIMEType reads the first 512 bytes to detect MIME type via
-// http.DetectContentType, falling back to the Content-Type from the header.
 func detectMIMEType(file multipart.File, header *multipart.FileHeader) (string, error) {
-	// Try Content-Type from multipart header first (set by the client)
 	ct := header.Header.Get("Content-Type")
 	if ct != "" && ct != "application/octet-stream" {
-		// Normalise: strip parameters like "charset=..."
 		if idx := strings.IndexByte(ct, ';'); idx != -1 {
 			ct = strings.TrimSpace(ct[:idx])
 		}
 		return ct, nil
 	}
 
-	// Fallback: detect from content
 	buf := make([]byte, 512)
 	n, err := file.Read(buf)
 	if err != nil && err != io.EOF {
@@ -453,12 +426,10 @@ func detectMIMEType(file multipart.File, header *multipart.FileHeader) (string, 
 	}
 
 	detected := http.DetectContentType(buf[:n])
-	// Normalise: strip parameters
 	if idx := strings.IndexByte(detected, ';'); idx != -1 {
 		detected = strings.TrimSpace(detected[:idx])
 	}
 
-	// Reset reader
 	if seeker, ok := file.(io.Seeker); ok {
 		if _, err := seeker.Seek(0, io.SeekStart); err != nil {
 			return "", fmt.Errorf("detectMIMEType: seek reset: %w", err)
@@ -468,7 +439,6 @@ func detectMIMEType(file multipart.File, header *multipart.FileHeader) (string, 
 	return detected, nil
 }
 
-// mimeToExtension maps common MIME types to file extensions.
 func mimeToExtension(mimeType string) string {
 	switch mimeType {
 	case "image/jpeg":
@@ -484,10 +454,76 @@ func mimeToExtension(mimeType string) string {
 	}
 }
 
-// derefString safely dereferences a string pointer, returning "" if nil.
 func derefString(s *string) string {
 	if s == nil {
 		return ""
 	}
 	return *s
+}
+
+// ─── Therapist Specialized Document Service ──────────────────────────────────
+
+type DocumentService interface {
+	UploadDocument(ctx context.Context, userID string, docType string, fileName string, content []byte) (*Document, error)
+	ListDocuments(ctx context.Context, userID string) ([]*Document, error)
+	DeleteDocument(ctx context.Context, id string) error
+}
+
+type documentServiceImpl struct {
+	repo          DocumentRepository
+	therapistRepo therapist.TherapistRepository
+}
+
+func NewDocumentService(repo DocumentRepository, therapistRepo therapist.TherapistRepository) DocumentService {
+	return &documentServiceImpl{
+		repo:          repo,
+		therapistRepo: therapistRepo,
+	}
+}
+
+func (s *documentServiceImpl) UploadDocument(ctx context.Context, userID string, docType string, fileName string, content []byte) (*Document, error) {
+	logger.Info("Uploading document", zap.String("userID", userID), zap.String("fileName", fileName))
+	
+	profile, err := s.therapistRepo.GetProfileByUserID(ctx, userID)
+	if err != nil {
+		logger.Error("Failed to get therapist profile", zap.Error(err), zap.String("userID", userID))
+		return nil, err
+	}
+
+	fileURL, err := s.repo.SaveFile(ctx, fileName, content)
+	if err != nil {
+		logger.Error("Failed to save file", zap.Error(err), zap.String("fileName", fileName))
+		return nil, err
+	}
+
+	doc := &Document{
+		ID:                 uuid.New().String(),
+		TherapistProfileID: profile.ID,
+		DocumentType:       docType,
+		FileName:           fileName,
+		FileURL:            fileURL,
+		FileSize:           int64(len(content)),
+		VerificationStatus: "PENDING",
+	}
+
+	if err := s.repo.Create(ctx, doc); err != nil {
+		logger.Error("Failed to create document record", zap.Error(err), zap.String("docID", doc.ID))
+		return nil, err
+	}
+
+	logger.Info("Document uploaded successfully", zap.String("docID", doc.ID), zap.String("url", fileURL))
+	return doc, nil
+}
+
+func (s *documentServiceImpl) ListDocuments(ctx context.Context, userID string) ([]*Document, error) {
+	profile, err := s.therapistRepo.GetProfileByUserID(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	return s.repo.ListByProfileID(ctx, profile.ID)
+}
+
+func (s *documentServiceImpl) DeleteDocument(ctx context.Context, id string) error {
+	logger.Info("Deleting document", zap.String("docID", id))
+	return s.repo.DeleteByID(ctx, id)
 }

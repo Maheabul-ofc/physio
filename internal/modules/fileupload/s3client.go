@@ -1,22 +1,24 @@
 // Package fileupload — AWS S3 client wrapper for file storage operations.
-//
-// Provides Upload, PresignDownload, and Delete operations.
-// Accepts static credentials so the backend fully controls authentication.
 package fileupload
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/feature/s3/manager"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/elvis902/physio-backend/internal/logger"
+	"go.uber.org/zap"
 )
 
-// ─── Interface ───────────────────────────────────────────────────────────────
+// ─── General-Purpose S3Client Interface & Implementation ──────────────────────
 
 // S3Client defines the contract for object-storage operations.
 type S3Client interface {
@@ -30,8 +32,6 @@ type S3Client interface {
 	Delete(ctx context.Context, key string) error
 }
 
-// ─── Implementation ──────────────────────────────────────────────────────────
-
 type s3client struct {
 	client  *s3.Client
 	presign *s3.PresignClient
@@ -39,8 +39,6 @@ type s3client struct {
 }
 
 // NewS3Client creates an S3Client configured with static credentials.
-//
-// Returns an error if the AWS SDK cannot be initialised.
 func NewS3Client(region, bucket, accessKeyID, secretAccessKey string) (S3Client, error) {
 	cfg, err := awsconfig.LoadDefaultConfig(context.Background(),
 		awsconfig.WithRegion(region),
@@ -98,4 +96,49 @@ func (c *s3client) Delete(ctx context.Context, key string) error {
 		return fmt.Errorf("s3client.Delete: %w", err)
 	}
 	return nil
+}
+
+// ─── Therapist Specialized BasicS3Client ─────────────────────────────────────
+
+type BasicS3Client struct {
+	client *s3.Client
+	bucket string
+}
+
+func NewBasicS3Client() *BasicS3Client {
+	bucket := os.Getenv("AWS_BUCKET_NAME")
+	if bucket == "" {
+		return nil
+	}
+
+	cfg, err := awsconfig.LoadDefaultConfig(context.TODO(), awsconfig.WithRegion(os.Getenv("AWS_REGION")))
+	if err != nil {
+		logger.Error("Failed to load AWS config", zap.Error(err))
+		return nil
+	}
+
+	return &BasicS3Client{
+		client: s3.NewFromConfig(cfg),
+		bucket: bucket,
+	}
+}
+
+func (s *BasicS3Client) Upload(ctx context.Context, fileName string, content []byte) (string, error) {
+	if s == nil || s.client == nil {
+		return "", fmt.Errorf("s3 client not initialized")
+	}
+
+	uploader := manager.NewUploader(s.client)
+	input := &s3.PutObjectInput{
+		Bucket: aws.String(s.bucket),
+		Key:    aws.String(fmt.Sprintf("therapist-verification/%s", fileName)),
+		Body:   bytes.NewReader(content),
+	}
+
+	result, err := uploader.Upload(ctx, input)
+	if err != nil {
+		return "", err
+	}
+
+	return result.Location, nil
 }

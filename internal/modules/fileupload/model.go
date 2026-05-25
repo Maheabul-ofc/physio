@@ -63,7 +63,7 @@ const (
 	FileStatusFailed   FileStatus = "FAILED"
 )
 
-// ─── Domain Model ────────────────────────────────────────────────────────────
+// ─── Domain Models ───────────────────────────────────────────────────────────
 
 // FileUpload maps to the file_uploads table.
 type FileUpload struct {
@@ -88,4 +88,21 @@ type FileUpload struct {
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
 	DeletedAt        *time.Time
+}
+
+// MaxFileSize represents the 5MB limit for therapist documents.
+const MaxFileSize = 5 * 1024 * 1024 // 5MB limit
+
+// Document maps to the therapist_documents table.
+type Document struct {
+	ID                 string    `json:"id"`
+	TherapistProfileID string    `json:"therapist_profile_id"`
+	DocumentType       string    `json:"document_type"`
+	FileName           string    `json:"file_name"`
+	FileURL            string    `json:"file_url"`
+	FileSize           int64     `json:"file_size"`
+	VerificationStatus string    `json:"verification_status"`
+	UploadedAt         time.Time `json:"uploaded_at"`
+	CreatedAt          time.Time `json:"created_at"`
+	UpdatedAt          time.Time `json:"updated_at"`
 }

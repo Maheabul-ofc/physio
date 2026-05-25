@@ -1,10 +1,4 @@
-// Package fileupload — data-access layer for the file_uploads table.
-//
-// Layer rules:
-//   - No business logic — only SQL and data mapping.
-//   - Return module-local types, not raw pgx rows.
-//   - Use ErrFileNotFound when pgx.ErrNoRows is hit.
-//   - Always accept context.Context as the first argument.
+// Package fileupload — data-access layer for file_uploads and therapist_documents tables.
 package fileupload
 
 import (
@@ -13,11 +7,13 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/elvis902/physio-backend/internal/logger"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.uber.org/zap"
 )
 
-// ─── Interface ───────────────────────────────────────────────────────────────
+// ─── General-Purpose File Upload Repository ──────────────────────────────────
 
 // Repository defines all DB operations for the file upload module.
 type Repository interface {
@@ -41,8 +37,6 @@ type Repository interface {
 	HardDelete(ctx context.Context, id string) error
 }
 
-// ─── Implementation ──────────────────────────────────────────────────────────
-
 type repository struct {
 	pool *pgxpool.Pool
 }
@@ -51,8 +45,6 @@ type repository struct {
 func NewRepository(pool *pgxpool.Pool) Repository {
 	return &repository{pool: pool}
 }
-
-// ── Create ────────────────────────────────────────────────────────────────────
 
 func (r *repository) Create(ctx context.Context, f FileUpload) error {
 	const q = `
@@ -83,8 +75,6 @@ func (r *repository) Create(ctx context.Context, f FileUpload) error {
 	return nil
 }
 
-// ── GetByID ───────────────────────────────────────────────────────────────────
-
 func (r *repository) GetByID(ctx context.Context, id string) (*FileUpload, error) {
 	const q = `
 		SELECT id, owner_user_id, entity_type, entity_id, file_category,
@@ -114,8 +104,6 @@ func (r *repository) GetByID(ctx context.Context, id string) (*FileUpload, error
 	return f, nil
 }
 
-// ── UpdateStatus ──────────────────────────────────────────────────────────────
-
 func (r *repository) UpdateStatus(ctx context.Context, id string, status FileStatus, deletedBy *string, deletedAt *time.Time) error {
 	const q = `
 		UPDATE file_uploads
@@ -134,8 +122,6 @@ func (r *repository) UpdateStatus(ctx context.Context, id string, status FileSta
 	}
 	return nil
 }
-
-// ── ListByEntity ──────────────────────────────────────────────────────────────
 
 func (r *repository) ListByEntity(ctx context.Context, entityType string, entityID string) ([]FileUpload, error) {
 	const q = `
@@ -172,8 +158,6 @@ func (r *repository) ListByEntity(ctx context.Context, entityType string, entity
 	}
 	return files, rows.Err()
 }
-
-// ── ListExpiredDeleted ────────────────────────────────────────────────────────
 
 func (r *repository) ListExpiredDeleted(ctx context.Context, retentionDays int) ([]FileUpload, error) {
 	const q = `
@@ -213,12 +197,113 @@ func (r *repository) ListExpiredDeleted(ctx context.Context, retentionDays int) 
 	return files, rows.Err()
 }
 
-// ── HardDelete ────────────────────────────────────────────────────────────────
-
 func (r *repository) HardDelete(ctx context.Context, id string) error {
 	_, err := r.pool.Exec(ctx, `DELETE FROM file_uploads WHERE id = $1`, id)
 	if err != nil {
 		return fmt.Errorf("fileRepo.HardDelete: %w", err)
 	}
 	return nil
+}
+
+// ─── Therapist Specialized Document Repository ───────────────────────────────
+
+type DocumentRepository interface {
+	Create(ctx context.Context, doc *Document) error
+	ListByProfileID(ctx context.Context, profileID string) ([]*Document, error)
+	DeleteByID(ctx context.Context, id string) error
+	SaveFile(ctx context.Context, fileName string, content []byte) (string, error)
+}
+
+type documentRepositoryImpl struct {
+	db          *pgxpool.Pool
+	s3Client    *BasicS3Client
+	localClient *LocalClient
+}
+
+func NewDocumentRepository(db *pgxpool.Pool) DocumentRepository {
+	return &documentRepositoryImpl{
+		db:          db,
+		s3Client:    NewBasicS3Client(),
+		localClient: NewBasicLocalClient(),
+	}
+}
+
+func (r *documentRepositoryImpl) Create(ctx context.Context, doc *Document) error {
+	query := `
+		INSERT INTO therapist_documents (id, therapist_profile_id, document_type, file_name, file_url, file_size, verification_status)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		RETURNING uploaded_at, created_at, updated_at
+	`
+
+	err := r.db.QueryRow(ctx, query,
+		doc.ID,
+		doc.TherapistProfileID,
+		doc.DocumentType,
+		doc.FileName,
+		doc.FileURL,
+		doc.FileSize,
+		doc.VerificationStatus,
+	).Scan(&doc.UploadedAt, &doc.CreatedAt, &doc.UpdatedAt)
+
+	if err != nil {
+		logger.Error("Failed to create document record", zap.Error(err), zap.String("docID", doc.ID))
+		return err
+	}
+
+	return nil
+}
+
+func (r *documentRepositoryImpl) ListByProfileID(ctx context.Context, profileID string) ([]*Document, error) {
+	query := `
+		SELECT id, therapist_profile_id, document_type, file_name, file_url, file_size, verification_status, uploaded_at, created_at, updated_at
+		FROM therapist_documents
+		WHERE therapist_profile_id = $1 AND is_active = TRUE
+	`
+
+	rows, err := r.db.Query(ctx, query, profileID)
+	if err != nil {
+		logger.Error("Failed to list documents", zap.Error(err), zap.String("profileID", profileID))
+		return nil, err
+	}
+	defer rows.Close()
+
+	var docs []*Document
+	for rows.Next() {
+		doc := &Document{}
+		err := rows.Scan(
+			&doc.ID, &doc.TherapistProfileID, &doc.DocumentType, &doc.FileName, &doc.FileURL, &doc.FileSize, &doc.VerificationStatus,
+			&doc.UploadedAt, &doc.CreatedAt, &doc.UpdatedAt,
+		)
+		if err != nil {
+			return nil, err
+		}
+		docs = append(docs, doc)
+	}
+
+	return docs, nil
+}
+
+func (r *documentRepositoryImpl) DeleteByID(ctx context.Context, id string) error {
+	_, err := r.db.Exec(ctx, "UPDATE therapist_documents SET is_active = FALSE, updated_at = NOW() WHERE id = $1", id)
+	if err != nil {
+		logger.Error("Failed to delete document", zap.Error(err), zap.String("docID", id))
+		return err
+	}
+	return nil
+}
+
+func (r *documentRepositoryImpl) SaveFile(ctx context.Context, fileName string, content []byte) (string, error) {
+	// Try S3 first if configured
+	if r.s3Client != nil {
+		url, err := r.s3Client.Upload(ctx, fileName, content)
+		if err != nil {
+			logger.Error("S3 upload failed, falling back to local", zap.Error(err))
+		} else {
+			logger.Info("File uploaded to S3", zap.String("url", url))
+			return url, nil
+		}
+	}
+
+	// Fallback to local storage
+	return r.localClient.Save(fileName, content)
 }
