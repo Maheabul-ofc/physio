@@ -1,10 +1,14 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
+
+	"github.com/elvis902/physio-backend/internal/modules/fileupload"
 )
 
 // FileStorage defines the interface for file storage operations.
@@ -40,3 +44,38 @@ func (s *LocalStorage) Upload(ctx context.Context, fileName string, content []by
 	// Return a dummy URL representing the local path.
 	return fmt.Sprintf("/uploads/%s", fileName), nil
 }
+
+// BridgeStorage bridges legacy uploader byte-slices to the new unified storage client.
+type BridgeStorage struct {
+	client fileupload.S3Client
+	bucket string
+	env    string
+}
+
+// NewBridgeStorage creates a new FileStorage bridge.
+func NewBridgeStorage(client fileupload.S3Client, bucket, env string) FileStorage {
+	return &BridgeStorage{
+		client: client,
+		bucket: bucket,
+		env:    env,
+	}
+}
+
+// Upload implements FileStorage by calling the modular S3/Local Client Upload method.
+func (s *BridgeStorage) Upload(ctx context.Context, fileName string, content []byte) (string, error) {
+	key := fmt.Sprintf("%s/therapist-verification/legacy/%s", s.env, fileName)
+
+	err := s.client.Upload(ctx, key, bytes.NewReader(content), int64(len(content)), "application/pdf")
+	if err != nil {
+		return "", fmt.Errorf("bridgeStorage: failed S3/Local client upload: %w", err)
+	}
+
+	// Verification documents need a download URL. We generate a 7-day presigned URL.
+	url, err := s.client.PresignDownload(ctx, key, 7*24*time.Hour)
+	if err != nil {
+		return "", fmt.Errorf("bridgeStorage: failed S3/Local presigned download generation: %w", err)
+	}
+
+	return url, nil
+}
+

@@ -7,6 +7,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	chiMiddleware "github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/cors"
+
 	auth "github.com/elvis902/physio-backend/internal/modules/auth"
 	fileupload "github.com/elvis902/physio-backend/internal/modules/fileupload"
 	health "github.com/elvis902/physio-backend/internal/modules/health"
@@ -22,18 +23,20 @@ import (
 // Dependencies holds all handlers and shared dependencies for the router.
 // Add new handlers here as the app grows — no function signature changes needed.
 type Dependencies struct {
-	HealthHandler           *health.HealthHandler
-	ModularAuthHandler      *auth.AuthHandler
-	FileUploadHandler       *fileupload.DocumentHandler
-	ModularUserHandler      *user.UserHandler
-	ModularPatientHandler   *patient.PatientHandler
-	ModularTherapistHandler *therapist.TherapistHandler
-	ModularBookingHandler   *booking.BookingHandler
-	ModularTreatmentHandler *treatment.TreatmentHandler
-	ModularSessionHandler   *session.SessionHandler
-	ModularSupportHandler   *support.SupportHandler
-	UserRepo                user.UserRepository
-	AllowedOrigins          string
+	HealthHandler            *health.HealthHandler
+	ModularAuthHandler       *auth.AuthHandler
+	FileUploadHandler        *fileupload.DocumentHandler
+	GeneralFileUploadHandler *fileupload.Handler
+	ModularUserHandler       *user.UserHandler
+	ModularPatientHandler    *patient.PatientHandler
+	ModularTherapistHandler  *therapist.TherapistHandler
+	ModularBookingHandler    *booking.BookingHandler
+	ModularTreatmentHandler  *treatment.TreatmentHandler
+	ModularSessionHandler    *session.SessionHandler
+	ModularSupportHandler    *support.SupportHandler
+	UserRepo                 user.UserRepository
+	AllowedOrigins           string
+	LocalStorageDir          string
 }
 
 func NewRouter(deps *Dependencies) *chi.Mux {
@@ -81,6 +84,14 @@ func RegisterRoutes(r *chi.Mux, deps *Dependencies) {
 		treatment.RegisterRoutes(r, deps.ModularTreatmentHandler, authMiddleware)
 		session.RegisterRoutes(r, deps.ModularSessionHandler, authMiddleware)
 		support.RegisterRoutes(r, deps.ModularSupportHandler, authMiddleware)
-		fileupload.RegisterRoutes(r, deps.FileUploadHandler, authMiddleware)
+
+		// Unified and specialized document file upload module routes
+		fileupload.RegisterRoutes(
+			r,
+			deps.GeneralFileUploadHandler,
+			deps.FileUploadHandler,
+			authMiddleware,
+			deps.LocalStorageDir,
+		)
 	})
 }

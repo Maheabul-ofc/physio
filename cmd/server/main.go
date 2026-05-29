@@ -53,6 +53,32 @@ func main() {
 	modularSupportRepo := support.NewSupportRepository(pool)
 	modularFileUploadRepo := fileupload.NewDocumentRepository(pool)
 
+	// Initialize general S3/Local Client Wrapper for CMGC unified upload
+	var storageClient fileupload.S3Client
+	if cfg.StorageProvider == "S3" {
+		var s3err error
+		storageClient, s3err = fileupload.NewS3Client(cfg.AWSRegion, cfg.AWSBucketName, cfg.AWSAccessKeyID, cfg.AWSSecretAccessKey)
+		if s3err != nil {
+			log.Fatalf("Failed to initialize S3 Storage Client: %v", s3err)
+		}
+	} else {
+		var localErr error
+		storageClient, localErr = fileupload.NewLocalClient(cfg.LocalStorageDir, cfg.LocalStorageURL)
+		if localErr != nil {
+			log.Fatalf("Failed to initialize Local Storage Client: %v", localErr)
+		}
+	}
+
+	// Initialize File Upload Module Components
+	fileUploadRepo := fileupload.NewRepository(pool)
+	fileUploadService := fileupload.NewService(fileUploadRepo, storageClient, fileupload.ServiceConfig{
+		BucketName:           cfg.AWSBucketName,
+		Environment:          cfg.Environment,
+		PresignExpiryMinutes: cfg.PresignExpiryMinutes,
+		RetentionDays:        cfg.RetentionDays,
+	})
+	fileUploadHandler := fileupload.NewHandler(fileUploadService)
+
 	// Initialize Modular Services
 	modularAuthService := auth.NewAuthService(modularUserRepo)
 	modularUserService := user.NewUserService(modularUserRepo)
@@ -79,18 +105,20 @@ func main() {
 
 	// Initialize Router
 	r := router.NewRouter(&router.Dependencies{
-		HealthHandler:           healthHandler,
-		ModularAuthHandler:      modularAuthHandler,
-		ModularUserHandler:      modularUserHandler,
-		ModularPatientHandler:   modularPatientHandler,
-		ModularTherapistHandler: modularTherapistHandler,
-		ModularBookingHandler:   modularBookingHandler,
-		ModularTreatmentHandler: modularTreatmentHandler,
-		ModularSessionHandler:   modularSessionHandler,
-		ModularSupportHandler:   modularSupportHandler,
-		FileUploadHandler:       modularFileUploadHandler,
-		UserRepo:                modularUserRepo,
-		AllowedOrigins:          cfg.AllowedOrigins,
+		HealthHandler:            healthHandler,
+		ModularAuthHandler:       modularAuthHandler,
+		ModularUserHandler:       modularUserHandler,
+		ModularPatientHandler:    modularPatientHandler,
+		ModularTherapistHandler:  modularTherapistHandler,
+		ModularBookingHandler:    modularBookingHandler,
+		ModularTreatmentHandler:  modularTreatmentHandler,
+		ModularSessionHandler:    modularSessionHandler,
+		ModularSupportHandler:    modularSupportHandler,
+		FileUploadHandler:        modularFileUploadHandler,
+		GeneralFileUploadHandler: fileUploadHandler,
+		UserRepo:                 modularUserRepo,
+		AllowedOrigins:           cfg.AllowedOrigins,
+		LocalStorageDir:          cfg.LocalStorageDir,
 	})
 
 	srv := &http.Server{
