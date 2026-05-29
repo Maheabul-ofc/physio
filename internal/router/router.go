@@ -8,6 +8,7 @@ import (
 	chiMiddleware "github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/cors"
 	auth "github.com/elvis902/physio-backend/internal/modules/auth"
+	commonmiddleware "github.com/elvis902/physio-backend/internal/common/middleware"
 	fileupload "github.com/elvis902/physio-backend/internal/modules/fileupload"
 	health "github.com/elvis902/physio-backend/internal/modules/health"
 	user "github.com/elvis902/physio-backend/internal/modules/user"
@@ -39,26 +40,10 @@ type Dependencies struct {
 func NewRouter(deps *Dependencies) *chi.Mux {
 	r := chi.NewRouter()
 
-	// Built-in chi middleware
-	r.Use(chiMiddleware.Recoverer)
-	r.Use(chiMiddleware.RequestID)
-
-	// Parse allowed origins from comma-separated string
-	origins := []string{"http://localhost:3000"} // safe default for local dev
-	if deps.AllowedOrigins != "" {
-		origins = strings.Split(deps.AllowedOrigins, ",")
-	}
-
-	// CORS — required for admin web portal (browser-based)
-	// Mobile apps (patient, therapist) are unaffected by CORS
-	r.Use(cors.Handler(cors.Options{
-		AllowedOrigins:   origins,
-		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
-		AllowedHeaders:   []string{"Origin", "Content-Type", "Authorization"},
-		ExposedHeaders:   []string{"Content-Length"},
-		AllowCredentials: true, // required for cookies to work cross-origin
-		MaxAge:           int((12 * time.Hour).Seconds()),
-	}))
+	r.Use(commonmiddleware.RequestID)
+	r.Use(commonmiddleware.Recover)
+	r.Use(commonmiddleware.Logger)
+	r.Use(commonmiddleware.CORS(deps.AllowedOrigins))
 
 	RegisterRoutes(r, deps)
 	return r

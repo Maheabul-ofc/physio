@@ -29,7 +29,12 @@ import (
 
 func main() {
 	// Load configuration
-	cfg := config.LoadConfig()
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		log.Fatalf("failed to load config: %v", err)
+	}
+
+	log.Println("starting server on port", cfg.HTTP.Port)
 
 	// Initialize database
 	pool, err := database.NewPostgresPool(cfg.DatabaseURL)
