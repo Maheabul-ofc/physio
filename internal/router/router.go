@@ -1,30 +1,25 @@
 package router
 
 import (
-	"strings"
-	"time"
-
-	"github.com/go-chi/chi/v5"
-	chiMiddleware "github.com/go-chi/chi/v5/middleware"
-	"github.com/go-chi/cors"
-	auth "github.com/elvis902/physio-backend/internal/modules/auth"
 	commonmiddleware "github.com/elvis902/physio-backend/internal/common/middleware"
+	auth "github.com/elvis902/physio-backend/internal/modules/auth"
+	booking "github.com/elvis902/physio-backend/internal/modules/booking"
 	fileupload "github.com/elvis902/physio-backend/internal/modules/fileupload"
 	health "github.com/elvis902/physio-backend/internal/modules/health"
-	user "github.com/elvis902/physio-backend/internal/modules/user"
 	patient "github.com/elvis902/physio-backend/internal/modules/patient"
-	therapist "github.com/elvis902/physio-backend/internal/modules/therapist"
-	booking "github.com/elvis902/physio-backend/internal/modules/booking"
-	treatment "github.com/elvis902/physio-backend/internal/modules/treatment"
 	session "github.com/elvis902/physio-backend/internal/modules/session"
 	support "github.com/elvis902/physio-backend/internal/modules/support"
+	therapist "github.com/elvis902/physio-backend/internal/modules/therapist"
+	treatment "github.com/elvis902/physio-backend/internal/modules/treatment"
+	user "github.com/elvis902/physio-backend/internal/modules/user"
+	"github.com/go-chi/chi/v5"
 )
 
 // Dependencies holds all handlers and shared dependencies for the router.
 // Add new handlers here as the app grows — no function signature changes needed.
 type Dependencies struct {
 	HealthHandler           *health.HealthHandler
-	ModularAuthHandler      *auth.AuthHandler
+	ModularAuthHandler      *auth.Handler
 	FileUploadHandler       *fileupload.DocumentHandler
 	ModularUserHandler      *user.UserHandler
 	ModularPatientHandler   *patient.PatientHandler
@@ -33,7 +28,7 @@ type Dependencies struct {
 	ModularTreatmentHandler *treatment.TreatmentHandler
 	ModularSessionHandler   *session.SessionHandler
 	ModularSupportHandler   *support.SupportHandler
-	UserRepo                user.UserRepository
+	TokenManager            *auth.TokenManager
 	AllowedOrigins          string
 }
 
@@ -55,10 +50,12 @@ func RegisterRoutes(r *chi.Mux, deps *Dependencies) {
 
 	// Version 1 API group
 	r.Route("/v1", func(r chi.Router) {
-		authMiddleware := user.AuthMiddleware(deps.UserRepo)
+		authMiddleware := auth.AuthMiddleware(deps.TokenManager)
+
+		// Auth module routes
+		auth.RegisterRoutes(r, deps.ModularAuthHandler, authMiddleware)
 
 		// Modular Module Routes
-		auth.RegisterRoutes(r, deps.ModularAuthHandler)
 		user.RegisterRoutes(r, deps.ModularUserHandler, authMiddleware)
 		patient.RegisterRoutes(r, deps.ModularPatientHandler, authMiddleware)
 		therapist.RegisterRoutes(r, deps.ModularTherapistHandler, authMiddleware)

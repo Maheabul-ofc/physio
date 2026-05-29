@@ -10,29 +10,6 @@ type contextKey string
 
 const authUserContextKey contextKey = "auth_user"
 
-type UserType string
-
-const (
-	UserTypePatient   UserType = "PATIENT"
-	UserTypeTherapist UserType = "THERAPIST"
-	UserTypeAdmin     UserType = "ADMIN"
-)
-
-const (
-	RolePatient    = "PATIENT"
-	RoleTherapist  = "THERAPIST"
-	RoleAdmin      = "ADMIN"
-	RoleSuperAdmin = "SUPER_ADMIN"
-)
-
-type AuthUser struct {
-	UserID      string   `json:"user_id"`
-	UserType    UserType `json:"user_type"`
-	SessionID   string   `json:"session_id,omitempty"`
-	Roles       []string `json:"roles,omitempty"`
-	Permissions []string `json:"permissions,omitempty"`
-}
-
 // WithAuthUser stores authenticated user info inside request context.
 // This should be called from Auth middleware after token/session validation.
 func WithAuthUser(ctx context.Context, user *AuthUser) context.Context {
@@ -83,60 +60,4 @@ func RequireAuthUserFromRequest(r *http.Request) (*AuthUser, error) {
 	}
 
 	return RequireAuthUser(r.Context())
-}
-
-func (u *AuthUser) HasRole(role string) bool {
-	if u == nil {
-		return false
-	}
-
-	for _, userRole := range u.Roles {
-		if userRole == role {
-			return true
-		}
-	}
-
-	return false
-}
-
-func (u *AuthUser) HasAnyRole(roles ...string) bool {
-	if u == nil {
-		return false
-	}
-
-	for _, role := range roles {
-		if u.HasRole(role) {
-			return true
-		}
-	}
-
-	return false
-}
-
-func (u *AuthUser) HasPermission(permission string) bool {
-	if u == nil {
-		return false
-	}
-
-	for _, userPermission := range u.Permissions {
-		if userPermission == permission {
-			return true
-		}
-	}
-
-	return false
-}
-
-func (u *AuthUser) HasAnyPermission(permissions ...string) bool {
-	if u == nil {
-		return false
-	}
-
-	for _, permission := range permissions {
-		if u.HasPermission(permission) {
-			return true
-		}
-	}
-
-	return false
 }

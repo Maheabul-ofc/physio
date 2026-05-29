@@ -118,3 +118,8 @@ func InternalServerError() *AppError {
 		http.StatusInternalServerError,
 	)
 }
+
+type FieldError struct {
+	Field   string `json:"field"`
+	Message string `json:"message"`
+}
