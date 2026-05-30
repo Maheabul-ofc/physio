@@ -1,0 +1,68 @@
+package app
+
+import (
+	commonmiddleware "github.com/elvis902/physio-backend/internal/common/middleware"
+	auth "github.com/elvis902/physio-backend/internal/modules/auth"
+	booking "github.com/elvis902/physio-backend/internal/modules/booking"
+	fileupload "github.com/elvis902/physio-backend/internal/modules/filemedia"
+	health "github.com/elvis902/physio-backend/internal/modules/health"
+	patient "github.com/elvis902/physio-backend/internal/modules/patient"
+	session "github.com/elvis902/physio-backend/internal/modules/session"
+	support "github.com/elvis902/physio-backend/internal/modules/support"
+	therapist "github.com/elvis902/physio-backend/internal/modules/therapist"
+	treatment "github.com/elvis902/physio-backend/internal/modules/treatment"
+	user "github.com/elvis902/physio-backend/internal/modules/user"
+	"github.com/go-chi/chi/v5"
+)
+
+// Dependencies holds all handlers and shared dependencies for the router.
+// Add new handlers here as the app grows — no function signature changes needed.
+type Dependencies struct {
+	HealthHandler           *health.HealthHandler
+	ModularAuthHandler      *auth.Handler
+	FileUploadHandler       *fileupload.DocumentHandler
+	ModularUserHandler      *user.UserHandler
+	ModularPatientHandler   *patient.PatientHandler
+	ModularTherapistHandler *therapist.TherapistHandler
+	ModularBookingHandler   *booking.BookingHandler
+	ModularTreatmentHandler *treatment.TreatmentHandler
+	ModularSessionHandler   *session.SessionHandler
+	ModularSupportHandler   *support.SupportHandler
+	TokenManager            *auth.TokenManager
+	AllowedOrigins          string
+}
+
+func NewRouter(deps *Dependencies) *chi.Mux {
+	r := chi.NewRouter()
+
+	r.Use(commonmiddleware.RequestID)
+	r.Use(commonmiddleware.Recover)
+	r.Use(commonmiddleware.Logger)
+	r.Use(commonmiddleware.CORS(deps.AllowedOrigins))
+
+	RegisterRoutes(r, deps)
+	return r
+}
+
+func RegisterRoutes(r *chi.Mux, deps *Dependencies) {
+	// Health check (public) — kept at root level
+	r.Get("/health", deps.HealthHandler.Check)
+
+	// Version 1 API group
+	r.Route("/v1", func(r chi.Router) {
+		authMiddleware := auth.AuthMiddleware(deps.TokenManager)
+
+		// Auth module routes
+		auth.RegisterRoutes(r, deps.ModularAuthHandler, authMiddleware)
+
+		// Modular Module Routes
+		user.RegisterRoutes(r, deps.ModularUserHandler, authMiddleware)
+		patient.RegisterRoutes(r, deps.ModularPatientHandler, authMiddleware)
+		therapist.RegisterRoutes(r, deps.ModularTherapistHandler, authMiddleware)
+		booking.RegisterRoutes(r, deps.ModularBookingHandler, authMiddleware)
+		treatment.RegisterRoutes(r, deps.ModularTreatmentHandler, authMiddleware)
+		session.RegisterRoutes(r, deps.ModularSessionHandler, authMiddleware)
+		support.RegisterRoutes(r, deps.ModularSupportHandler, authMiddleware)
+		fileupload.RegisterRoutes(r, deps.FileUploadHandler, authMiddleware)
+	})
+}

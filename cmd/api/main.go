@@ -3,28 +3,24 @@ package main
 import (
 	"context"
 	"log"
-	"net/http"
-	"os"
-	"os/signal"
-	"syscall"
+	"strings"
 	"time"
 
+	"github.com/elvis902/physio-backend/internal/app"
 	"github.com/elvis902/physio-backend/internal/config"
-	"github.com/elvis902/physio-backend/internal/infrastructure/database"
-	"github.com/elvis902/physio-backend/internal/infrastructure/firebase"
-	"github.com/elvis902/physio-backend/internal/router"
+	"github.com/elvis902/physio-backend/internal/db"
 
 	auth "github.com/elvis902/physio-backend/internal/modules/auth"
-	user "github.com/elvis902/physio-backend/internal/modules/user"
-	patient "github.com/elvis902/physio-backend/internal/modules/patient"
-	therapist "github.com/elvis902/physio-backend/internal/modules/therapist"
 	booking "github.com/elvis902/physio-backend/internal/modules/booking"
+	fileupload "github.com/elvis902/physio-backend/internal/modules/filemedia"
+	health "github.com/elvis902/physio-backend/internal/modules/health"
 	matching "github.com/elvis902/physio-backend/internal/modules/matching"
-	treatment "github.com/elvis902/physio-backend/internal/modules/treatment"
+	patient "github.com/elvis902/physio-backend/internal/modules/patient"
 	session "github.com/elvis902/physio-backend/internal/modules/session"
 	support "github.com/elvis902/physio-backend/internal/modules/support"
-	fileupload "github.com/elvis902/physio-backend/internal/modules/fileupload"
-	health "github.com/elvis902/physio-backend/internal/modules/health"
+	therapist "github.com/elvis902/physio-backend/internal/modules/therapist"
+	treatment "github.com/elvis902/physio-backend/internal/modules/treatment"
+	user "github.com/elvis902/physio-backend/internal/modules/user"
 )
 
 func main() {
@@ -37,16 +33,17 @@ func main() {
 	log.Println("starting server on port", cfg.HTTP.Port)
 
 	// Initialize database
-	pool, err := database.NewPostgresPool(cfg.DatabaseURL)
+	pool, err := db.NewPostgresPool(cfg.Database.URL)
 	if err != nil {
 		log.Fatalf("Failed to connect to database: %v", err)
 	}
 	defer pool.Close()
 
-	// Initialize Firebase (must be before services that use it)
-	firebase.InitFirebase("configs/firebase-service-account.json")
+	// Initialize Auth infrastructure
+	tokenManager := auth.NewTokenManager(cfg.Auth.JWTSecret, cfg.Auth.AccessTokenTTLMinutes)
 
 	// Initialize Modular Repositories
+	modularAuthRepo := auth.NewRepository(pool)
 	modularUserRepo := user.NewUserRepository(pool)
 	modularPatientRepo := patient.NewPatientRepository(pool)
 	modularAddressRepo := patient.NewAddressRepository(pool)
@@ -58,8 +55,27 @@ func main() {
 	modularSupportRepo := support.NewSupportRepository(pool)
 	modularFileUploadRepo := fileupload.NewDocumentRepository(pool)
 
+	// Initialize OTP Provider (use mock in development, MSG91 in production)
+	var otpProvider auth.OTPProvider
+	if cfg.App.Env == "production" {
+		otpProvider = auth.NewMSG91Provider(cfg.MSG91.AuthKey)
+	} else {
+		otpProvider = auth.NewMockOTPProvider("123456")
+	}
+
+	// Initialize Rate Limiter (noop for now — swap with Redis-backed when ready)
+	rateLimiter := auth.NewNoopRateLimiter()
+
 	// Initialize Modular Services
-	modularAuthService := auth.NewAuthService(modularUserRepo)
+	modularAuthService := auth.NewService(
+		modularAuthRepo,
+		otpProvider,
+		tokenManager,
+		rateLimiter,
+		cfg.MSG91.OTPTemplateID,
+		cfg.MSG91.OTPTemplateID,
+		cfg.Auth.RefreshTokenTTL(),
+	)
 	modularUserService := user.NewUserService(modularUserRepo)
 	modularPatientService := patient.NewPatientService(modularPatientRepo, modularAddressRepo)
 	modularTherapistService := therapist.NewTherapistService(modularTherapistRepo)
@@ -72,7 +88,7 @@ func main() {
 
 	// Initialize Modular Handlers
 	healthHandler := health.NewHealthHandler(pool)
-	modularAuthHandler := auth.NewAuthHandler(modularAuthService)
+	modularAuthHandler := auth.NewHandler(modularAuthService)
 	modularUserHandler := user.NewUserHandler(modularUserService)
 	modularPatientHandler := patient.NewPatientHandler(modularPatientService)
 	modularTherapistHandler := therapist.NewTherapistHandler(modularTherapistService)
@@ -83,7 +99,7 @@ func main() {
 	modularFileUploadHandler := fileupload.NewDocumentHandler(modularFileUploadService)
 
 	// Initialize Router
-	r := router.NewRouter(&router.Dependencies{
+	r := app.NewRouter(&app.Dependencies{
 		HealthHandler:           healthHandler,
 		ModularAuthHandler:      modularAuthHandler,
 		ModularUserHandler:      modularUserHandler,
@@ -94,14 +110,9 @@ func main() {
 		ModularSessionHandler:   modularSessionHandler,
 		ModularSupportHandler:   modularSupportHandler,
 		FileUploadHandler:       modularFileUploadHandler,
-		UserRepo:                modularUserRepo,
-		AllowedOrigins:          cfg.AllowedOrigins,
+		TokenManager:            tokenManager,
+		AllowedOrigins:          strings.Join(cfg.HTTP.AllowedOrigins, ","),
 	})
-
-	srv := &http.Server{
-		Addr:    ":" + cfg.Port,
-		Handler: r,
-	}
 
 	// Start matching worker in background goroutine
 	workerCtx, workerCancel := context.WithCancel(context.Background())
@@ -110,26 +121,7 @@ func main() {
 	modularMatchingWorker := matching.NewMatchingWorker(modularMatchingService, 10*time.Second)
 	go modularMatchingWorker.Run(workerCtx)
 
-	// Run HTTP server in goroutine
-	go func() {
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("listen: %s\n", err)
-		}
-	}()
-
-	// Graceful shutdown
-	quit := make(chan os.Signal, 1)
-	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-	<-quit
-
-	log.Println("Shutting down server...")
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	if err := srv.Shutdown(ctx); err != nil {
-		log.Fatal("Server forced to shutdown:", err)
-	}
-
-	log.Println("Server exited properly")
+	// Start HTTP server with graceful shutdown
+	srv := app.New(":"+cfg.HTTP.Port, r)
+	srv.Start()
 }
