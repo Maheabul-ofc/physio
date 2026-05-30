@@ -6,15 +6,15 @@ type Role string
 type Status string
 
 const (
-	RolePatient   Role = "patient"
-	RoleTherapist Role = "therapist"
-	RoleAdmin     Role = "admin"
+	RolePatient   Role = "PATIENT"
+	RoleTherapist Role = "THERAPIST"
+	RoleAdmin     Role = "ADMIN"
 )
 
 const (
-	StatusActive    Status = "active"
-	StatusInactive  Status = "inactive"
-	StatusSuspended Status = "suspended"
+	StatusActive    Status = "ACTIVE"
+	StatusInactive  Status = "INACTIVE"
+	StatusSuspended Status = "SUSPENDED"
 )
 
 type User struct {

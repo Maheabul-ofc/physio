@@ -12,22 +12,26 @@ import (
 	"github.com/elvis902/physio-backend/internal/config"
 	"github.com/elvis902/physio-backend/internal/infrastructure/database"
 	"github.com/elvis902/physio-backend/internal/infrastructure/firebase"
+	"github.com/elvis902/physio-backend/internal/logger"
 	"github.com/elvis902/physio-backend/internal/router"
 
 	auth "github.com/elvis902/physio-backend/internal/modules/auth"
-	user "github.com/elvis902/physio-backend/internal/modules/user"
-	patient "github.com/elvis902/physio-backend/internal/modules/patient"
-	therapist "github.com/elvis902/physio-backend/internal/modules/therapist"
 	booking "github.com/elvis902/physio-backend/internal/modules/booking"
-	matching "github.com/elvis902/physio-backend/internal/modules/matching"
-	treatment "github.com/elvis902/physio-backend/internal/modules/treatment"
-	session "github.com/elvis902/physio-backend/internal/modules/session"
-	support "github.com/elvis902/physio-backend/internal/modules/support"
 	fileupload "github.com/elvis902/physio-backend/internal/modules/fileupload"
 	health "github.com/elvis902/physio-backend/internal/modules/health"
+	matching "github.com/elvis902/physio-backend/internal/modules/matching"
+	patient "github.com/elvis902/physio-backend/internal/modules/patient"
+	session "github.com/elvis902/physio-backend/internal/modules/session"
+	support "github.com/elvis902/physio-backend/internal/modules/support"
+	therapist "github.com/elvis902/physio-backend/internal/modules/therapist"
+	treatment "github.com/elvis902/physio-backend/internal/modules/treatment"
+	user "github.com/elvis902/physio-backend/internal/modules/user"
 )
 
 func main() {
+	// Initialize logger first so that all components can safely log
+	logger.Init()
+
 	// Load configuration
 	cfg := config.LoadConfig()
 
