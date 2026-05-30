@@ -61,6 +61,17 @@ type StorageConfig struct {
 	S3Bucket          string
 	S3AccessKeyID     string
 	S3SecretAccessKey string
+
+	AWSBucketName        string
+	AWSRegion            string
+	AWSAccessKeyID       string
+	AWSSecretAccessKey   string
+	StorageProvider      string // "S3" or "LOCAL"
+	LocalStorageDir      string
+	LocalStorageURL      string // e.g. "http://localhost:8080"
+	PresignExpiryMinutes int
+	RetentionDays        int
+	Environment          string
 }
 
 func LoadConfig() (*Config, error) {

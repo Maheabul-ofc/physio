@@ -16,14 +16,21 @@ import (
 	health "github.com/elvis902/physio-backend/internal/modules/health"
 	matching "github.com/elvis902/physio-backend/internal/modules/matching"
 	patient "github.com/elvis902/physio-backend/internal/modules/patient"
+	patient "github.com/elvis902/physio-backend/internal/modules/patient"
 	session "github.com/elvis902/physio-backend/internal/modules/session"
 	support "github.com/elvis902/physio-backend/internal/modules/support"
+	therapist "github.com/elvis902/physio-backend/internal/modules/therapist"
+	treatment "github.com/elvis902/physio-backend/internal/modules/treatment"
+	user "github.com/elvis902/physio-backend/internal/modules/user"
 	therapist "github.com/elvis902/physio-backend/internal/modules/therapist"
 	treatment "github.com/elvis902/physio-backend/internal/modules/treatment"
 	user "github.com/elvis902/physio-backend/internal/modules/user"
 )
 
 func main() {
+	// Initialize logger first so that all components can safely log
+	logger.Init()
+
 	// Load configuration
 	cfg, err := config.LoadConfig()
 	if err != nil {
@@ -65,6 +72,32 @@ func main() {
 
 	// Initialize Rate Limiter (noop for now — swap with Redis-backed when ready)
 	rateLimiter := auth.NewNoopRateLimiter()
+
+	// Initialize general S3/Local Client Wrapper for CMGC unified upload
+	var storageClient fileupload.S3Client
+	if cfg.StorageProvider == "S3" {
+		var s3err error
+		storageClient, s3err = fileupload.NewS3Client(cfg.AWSRegion, cfg.AWSBucketName, cfg.AWSAccessKeyID, cfg.AWSSecretAccessKey)
+		if s3err != nil {
+			log.Fatalf("Failed to initialize S3 Storage Client: %v", s3err)
+		}
+	} else {
+		var localErr error
+		storageClient, localErr = fileupload.NewLocalClient(cfg.LocalStorageDir, cfg.LocalStorageURL)
+		if localErr != nil {
+			log.Fatalf("Failed to initialize Local Storage Client: %v", localErr)
+		}
+	}
+
+	// Initialize File Upload Module Components
+	fileUploadRepo := fileupload.NewRepository(pool)
+	fileUploadService := fileupload.NewService(fileUploadRepo, storageClient, fileupload.ServiceConfig{
+		BucketName:           cfg.AWSBucketName,
+		Environment:          cfg.Environment,
+		PresignExpiryMinutes: cfg.PresignExpiryMinutes,
+		RetentionDays:        cfg.RetentionDays,
+	})
+	fileUploadHandler := fileupload.NewHandler(fileUploadService)
 
 	// Initialize Modular Services
 	modularAuthService := auth.NewService(
@@ -110,6 +143,8 @@ func main() {
 		ModularSessionHandler:   modularSessionHandler,
 		ModularSupportHandler:   modularSupportHandler,
 		FileUploadHandler:       modularFileUploadHandler,
+		GeneralFileUploadHandler: fileUploadHandler,
+		UserRepo:                 modularUserRepo,
 		TokenManager:            tokenManager,
 		AllowedOrigins:          strings.Join(cfg.HTTP.AllowedOrigins, ","),
 	})

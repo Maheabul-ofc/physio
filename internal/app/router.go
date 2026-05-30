@@ -19,8 +19,9 @@ import (
 // Add new handlers here as the app grows — no function signature changes needed.
 type Dependencies struct {
 	HealthHandler           *health.HealthHandler
-	ModularAuthHandler      *auth.Handler
+	ModularAuthHandler      *auth.AuthHandler
 	FileUploadHandler       *fileupload.DocumentHandler
+	GeneralFileUploadHandler *fileupload.Handler
 	ModularUserHandler      *user.UserHandler
 	ModularPatientHandler   *patient.PatientHandler
 	ModularTherapistHandler *therapist.TherapistHandler
@@ -28,8 +29,9 @@ type Dependencies struct {
 	ModularTreatmentHandler *treatment.TreatmentHandler
 	ModularSessionHandler   *session.SessionHandler
 	ModularSupportHandler   *support.SupportHandler
-	TokenManager            *auth.TokenManager
+	UserRepo                user.UserRepository
 	AllowedOrigins          string
+	LocalStorageDir          string
 }
 
 func NewRouter(deps *Dependencies) *chi.Mux {
@@ -63,6 +65,14 @@ func RegisterRoutes(r *chi.Mux, deps *Dependencies) {
 		treatment.RegisterRoutes(r, deps.ModularTreatmentHandler, authMiddleware)
 		session.RegisterRoutes(r, deps.ModularSessionHandler, authMiddleware)
 		support.RegisterRoutes(r, deps.ModularSupportHandler, authMiddleware)
-		fileupload.RegisterRoutes(r, deps.FileUploadHandler, authMiddleware)
+
+		// Unified and specialized document file upload module routes
+		fileupload.RegisterRoutes(
+			r,
+			deps.GeneralFileUploadHandler,
+			deps.FileUploadHandler,
+			authMiddleware,
+			deps.LocalStorageDir,
+		)
 	})
 }
