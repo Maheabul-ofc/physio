@@ -19,7 +19,7 @@ import (
 // Add new handlers here as the app grows — no function signature changes needed.
 type Dependencies struct {
 	HealthHandler           *health.HealthHandler
-	ModularAuthHandler      *auth.AuthHandler
+	ModularAuthHandler      *auth.Handler
 	FileUploadHandler       *fileupload.DocumentHandler
 	GeneralFileUploadHandler *fileupload.Handler
 	ModularUserHandler      *user.UserHandler
@@ -30,6 +30,7 @@ type Dependencies struct {
 	ModularSessionHandler   *session.SessionHandler
 	ModularSupportHandler   *support.SupportHandler
 	UserRepo                user.UserRepository
+	TokenManager            *auth.TokenManager
 	AllowedOrigins          string
 	LocalStorageDir          string
 }

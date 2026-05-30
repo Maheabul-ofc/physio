@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/elvis902/physio-backend/internal/modules/fileupload"
+	filemedia "github.com/elvis902/physio-backend/internal/modules/filemedia"
 )
 
 // FileStorage defines the interface for file storage operations.
@@ -47,13 +47,13 @@ func (s *LocalStorage) Upload(ctx context.Context, fileName string, content []by
 
 // BridgeStorage bridges legacy uploader byte-slices to the new unified storage client.
 type BridgeStorage struct {
-	client fileupload.S3Client
+	client filemedia.S3Client
 	bucket string
 	env    string
 }
 
 // NewBridgeStorage creates a new FileStorage bridge.
-func NewBridgeStorage(client fileupload.S3Client, bucket, env string) FileStorage {
+func NewBridgeStorage(client filemedia.S3Client, bucket, env string) FileStorage {
 	return &BridgeStorage{
 		client: client,
 		bucket: bucket,

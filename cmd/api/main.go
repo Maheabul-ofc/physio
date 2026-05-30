@@ -9,19 +9,15 @@ import (
 	"github.com/elvis902/physio-backend/internal/app"
 	"github.com/elvis902/physio-backend/internal/config"
 	"github.com/elvis902/physio-backend/internal/db"
-
+	"github.com/elvis902/physio-backend/internal/logger"
 	auth "github.com/elvis902/physio-backend/internal/modules/auth"
 	booking "github.com/elvis902/physio-backend/internal/modules/booking"
 	fileupload "github.com/elvis902/physio-backend/internal/modules/filemedia"
 	health "github.com/elvis902/physio-backend/internal/modules/health"
 	matching "github.com/elvis902/physio-backend/internal/modules/matching"
 	patient "github.com/elvis902/physio-backend/internal/modules/patient"
-	patient "github.com/elvis902/physio-backend/internal/modules/patient"
 	session "github.com/elvis902/physio-backend/internal/modules/session"
 	support "github.com/elvis902/physio-backend/internal/modules/support"
-	therapist "github.com/elvis902/physio-backend/internal/modules/therapist"
-	treatment "github.com/elvis902/physio-backend/internal/modules/treatment"
-	user "github.com/elvis902/physio-backend/internal/modules/user"
 	therapist "github.com/elvis902/physio-backend/internal/modules/therapist"
 	treatment "github.com/elvis902/physio-backend/internal/modules/treatment"
 	user "github.com/elvis902/physio-backend/internal/modules/user"
@@ -75,15 +71,15 @@ func main() {
 
 	// Initialize general S3/Local Client Wrapper for CMGC unified upload
 	var storageClient fileupload.S3Client
-	if cfg.StorageProvider == "S3" {
+	if cfg.Storage.StorageProvider == "S3" {
 		var s3err error
-		storageClient, s3err = fileupload.NewS3Client(cfg.AWSRegion, cfg.AWSBucketName, cfg.AWSAccessKeyID, cfg.AWSSecretAccessKey)
+		storageClient, s3err = fileupload.NewS3Client(cfg.Storage.AWSRegion, cfg.Storage.AWSBucketName, cfg.Storage.AWSAccessKeyID, cfg.Storage.AWSSecretAccessKey)
 		if s3err != nil {
 			log.Fatalf("Failed to initialize S3 Storage Client: %v", s3err)
 		}
 	} else {
 		var localErr error
-		storageClient, localErr = fileupload.NewLocalClient(cfg.LocalStorageDir, cfg.LocalStorageURL)
+		storageClient, localErr = fileupload.NewLocalClient(cfg.Storage.LocalStorageDir, cfg.Storage.LocalStorageURL)
 		if localErr != nil {
 			log.Fatalf("Failed to initialize Local Storage Client: %v", localErr)
 		}
@@ -92,10 +88,10 @@ func main() {
 	// Initialize File Upload Module Components
 	fileUploadRepo := fileupload.NewRepository(pool)
 	fileUploadService := fileupload.NewService(fileUploadRepo, storageClient, fileupload.ServiceConfig{
-		BucketName:           cfg.AWSBucketName,
-		Environment:          cfg.Environment,
-		PresignExpiryMinutes: cfg.PresignExpiryMinutes,
-		RetentionDays:        cfg.RetentionDays,
+		BucketName:           cfg.Storage.AWSBucketName,
+		Environment:          cfg.Storage.Environment,
+		PresignExpiryMinutes: cfg.Storage.PresignExpiryMinutes,
+		RetentionDays:        cfg.Storage.RetentionDays,
 	})
 	fileUploadHandler := fileupload.NewHandler(fileUploadService)
 
