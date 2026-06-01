@@ -10,34 +10,33 @@ type BalanceResponse struct {
 }
 
 type UpdateTherapistProfileRequest struct {
-	RegistrationNumber    string                  `json:"registration_number"`
-	YearsOfExperience     int                     `json:"years_of_experience"`
-	QualificationLevel    string                  `json:"qualification_level"`
-	Specializations       []string                `json:"specializations"`
-	Bio                   string                  `json:"bio"`
-	LanguagesSpoken       []string                `json:"languages_spoken"`
-	ConsultationMode      string                  `json:"consultation_mode"`
-	DefaultServiceRadiusKM int                    `json:"default_service_radius_km"`
-	ServiceAreas          []ServiceAreaDTO        `json:"service_areas"`
-	AvailabilityTemplates []AvailabilityTemplateDTO `json:"availability_templates"`
+	FullName                 string   `json:"full_name" validate:"required"`
+	Gender                   string   `json:"gender" validate:"required,oneof=male female other"`
+	DateOfBirth              string   `json:"date_of_birth" validate:"required"`
+	Email                    string   `json:"email"`
+	Qualification            string   `json:"qualification" validate:"required"`
+	YearsOfExperience        int      `json:"years_of_experience" validate:"gte=0"`
+	RegistrationNumber       string   `json:"registration_number"`
+	LanguagesKnown           []string `json:"languages_known"`
+	Bio                      string   `json:"bio"`
+	CurrentAddressLine1      string   `json:"current_address_line1" validate:"required"`
+	CurrentAddressLine2      string   `json:"current_address_line2"`
+	City                     string   `json:"city"`
+	State                    string   `json:"state"`
+	Pincode                  string   `json:"pincode"`
+	BaseLocationAddress      string   `json:"base_location_address" validate:"required"`
+	BaseLatitude             float64  `json:"base_latitude" validate:"required"`
+	BaseLongitude            float64  `json:"base_longitude" validate:"required"`
+	PreferredServiceRadiusKM int      `json:"preferred_service_radius_km" validate:"gt=0"`
 }
 
-type ServiceAreaDTO struct {
-	City       string  `json:"city"`
-	Locality   string  `json:"locality"`
-	PostalCode string  `json:"postal_code"`
-	Latitude   float64 `json:"latitude"`
-	Longitude  float64 `json:"longitude"`
-	RadiusKM   int     `json:"radius_km"`
-	IsPrimary  bool    `json:"is_primary"`
+type UpdateTherapistProfileResponse struct {
+	TherapistProfileID string `json:"therapist_profile_id"`
+	OnboardingStatus   string `json:"onboarding_status"`
+	IsProfileComplete  bool   `json:"is_profile_complete"`
+	NextStep           string `json:"next_step"`
 }
 
-type AvailabilityTemplateDTO struct {
-	DayOfWeek int    `json:"day_of_week"`
-	StartTime string `json:"start_time"`
-	EndTime   string `json:"end_time"`
-	IsActive  bool   `json:"is_active"`
-}
 
 type AdminUpdateTherapistRequest struct {
 	Status                *string `json:"status"`
@@ -54,3 +53,25 @@ type AdminRejectTherapistRequest struct {
 type AdminSuspendTherapistRequest struct {
 	Reason string `json:"reason" validate:"required"`
 }
+
+type OnboardingStatusResponseData struct {
+	OnboardingStatus     string `json:"onboarding_status"`
+	OperationalStatus    string `json:"operational_status"`
+	IsProfileComplete    bool   `json:"is_profile_complete"`
+	HasRequiredDocuments bool   `json:"has_required_documents"`
+	HasAvailability      bool   `json:"has_availability"`
+	HasTherapyTypes      bool   `json:"has_therapy_types"`
+	CanSubmitForReview   bool   `json:"can_submit_for_review"`
+	NextStep             string `json:"next_step"`
+}
+
+type UpdateTherapyTypesRequest struct {
+	TherapyTypeCodes []string `json:"therapy_type_codes" validate:"required,min=1"`
+}
+
+type UpdateTherapyTypesResponse struct {
+	TherapyTypeCodes []string `json:"therapy_type_codes"`
+	NextStep         string   `json:"next_step"`
+}
+
+

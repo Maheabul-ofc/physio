@@ -8,6 +8,18 @@ import (
 )
 
 func RegisterRoutes(r chi.Router, h *TherapistHandler, auth func(http.Handler) http.Handler) {
+	// LLD specified paths under /api/v1/therapist
+	r.Route("/therapist", func(r chi.Router) {
+		r.Use(auth)
+		r.Use(user.RequireRole(user.RoleTherapist))
+
+		r.Get("/onboarding/status", h.GetOnboardingStatus)
+		r.Get("/profile", h.GetProfile)
+		r.Put("/profile", h.UpdateProfile)
+		r.Put("/therapy-types", h.UpdateTherapyTypes)
+	})
+
+	// Compatibility routes under /api/v1/therapists
 	r.Route("/therapists", func(r chi.Router) {
 		r.Use(auth)
 		

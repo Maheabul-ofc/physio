@@ -2,7 +2,10 @@ package therapist
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -12,12 +15,15 @@ import (
 type TherapistRepository interface {
 	GetBalanceByTherapistID(ctx context.Context, therapistID string) (decimal.Decimal, error)
 	GetProfileByUserID(ctx context.Context, userID string) (*TherapistProfile, error)
-	UpsertProfile(ctx context.Context, userID string, req *UpdateTherapistProfileRequest) error
+	UpsertProfile(ctx context.Context, userID string, req *UpdateTherapistProfileRequest) (*TherapistProfile, error)
 	SubmitProfile(ctx context.Context, userID string) error
 	GetByUserID(ctx context.Context, userID string) (*Therapist, error)
 	UpdateStatus(ctx context.Context, userID string, status TherapistStatus, reason *string) error
 	AdminUpdate(ctx context.Context, userID string, req *AdminUpdateTherapistRequest) (*Therapist, error)
+	GetOnboardingStatusData(ctx context.Context, userID string) (*OnboardingStatusResponseData, error)
+	UpdateTherapyTypes(ctx context.Context, userID string, codes []string) error
 }
+
 
 type therapistRepositoryImpl struct {
 	db *pgxpool.Pool
@@ -41,163 +47,194 @@ func (r *therapistRepositoryImpl) GetBalanceByTherapistID(ctx context.Context, t
 
 func (r *therapistRepositoryImpl) GetProfileByUserID(ctx context.Context, userID string) (*TherapistProfile, error) {
 	var p TherapistProfile
-	var status string
+	var onboardingStatus string
+	var operationalStatus string
 
 	err := r.db.QueryRow(ctx, `
 		SELECT 
-			id, user_id, COALESCE(registration_number, ''), 
-			COALESCE(years_of_experience, 0), COALESCE(qualification_level, ''), 
-			COALESCE(specializations, '[]'::jsonb), COALESCE(bio, ''), 
-			COALESCE(languages_spoken, '[]'::jsonb), consultation_mode, 
-			COALESCE(default_service_radius_km, 0), approval_status, is_verified, 
-			created_at, updated_at
+			id, user_id, full_name, gender, date_of_birth, email, 
+			profile_photo_file_id, qualification, years_of_experience, 
+			registration_number, bio, COALESCE(languages_known, '[]'::jsonb), 
+			current_address_line1, current_address_line2, city, state, pincode, 
+			base_location_address, base_latitude, base_longitude, 
+			preferred_service_radius_km, onboarding_status, operational_status, 
+			is_profile_complete, approved_at, approved_by_user_id, 
+			rejected_at, rejection_reason, created_at, updated_at
 		FROM therapist_profiles 
 		WHERE user_id = $1
 	`, userID).Scan(
-		&p.ID, &p.UserID, &p.RegistrationNumber, &p.YearsOfExperience, &p.QualificationLevel,
-		&p.Specializations, &p.Bio, &p.LanguagesSpoken, &p.ConsultationMode,
-		&p.DefaultServiceRadiusKM, &status, &p.IsVerified,
-		&p.CreatedAt, &p.UpdatedAt,
+		&p.ID, &p.UserID, &p.FullName, &p.Gender, &p.DateOfBirth, &p.Email,
+		&p.ProfilePhotoFileID, &p.Qualification, &p.YearsOfExperience,
+		&p.RegistrationNumber, &p.Bio, &p.LanguagesKnown,
+		&p.CurrentAddressLine1, &p.CurrentAddressLine2, &p.City, &p.State, &p.Pincode,
+		&p.BaseLocationAddress, &p.BaseLatitude, &p.BaseLongitude,
+		&p.PreferredServiceRadiusKM, &onboardingStatus, &operationalStatus,
+		&p.IsProfileComplete, &p.ApprovedAt, &p.ApprovedByUserID,
+		&p.RejectedAt, &p.RejectionReason, &p.CreatedAt, &p.UpdatedAt,
 	)
 
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, errors.New("therapist profile not found")
+			return nil, ErrTherapistNotFound
 		}
 		return nil, err
 	}
 
-	p.ApprovalStatus = TherapistStatus(status)
-
-	// Fetch Service Areas
-	rows, err := r.db.Query(ctx, `
-		SELECT id, city, locality, postal_code, latitude, longitude, radius_km, is_primary
-		FROM therapist_service_areas
-		WHERE therapist_profile_id = $1
-	`, p.ID)
-	if err == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var sa ServiceArea
-			if err := rows.Scan(&sa.ID, &sa.City, &sa.Locality, &sa.PostalCode, &sa.Latitude, &sa.Longitude, &sa.RadiusKM, &sa.IsPrimary); err == nil {
-				p.ServiceAreas = append(p.ServiceAreas, sa)
-			}
-		}
-	}
-
-	// Fetch Availability Templates
-	rows, err = r.db.Query(ctx, `
-		SELECT id, day_of_week, start_time::text, end_time::text, is_active
-		FROM therapist_availability_templates
-		WHERE therapist_profile_id = $1
-	`, p.ID)
-	if err == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var at AvailabilityTmp
-			if err := rows.Scan(&at.ID, &at.DayOfWeek, &at.StartTime, &at.EndTime, &at.IsActive); err == nil {
-				p.AvailabilityTemplates = append(p.AvailabilityTemplates, at)
-			}
-		}
-	}
+	p.OnboardingStatus = OnboardingStatus(onboardingStatus)
+	p.OperationalStatus = OperationalStatus(operationalStatus)
 
 	return &p, nil
 }
 
-func (r *therapistRepositoryImpl) UpsertProfile(ctx context.Context, userID string, req *UpdateTherapistProfileRequest) error {
-	tx, err := r.db.Begin(ctx)
+func (r *therapistRepositoryImpl) UpsertProfile(ctx context.Context, userID string, req *UpdateTherapistProfileRequest) (*TherapistProfile, error) {
+	dob, err := time.Parse("2006-01-02", req.DateOfBirth)
 	if err != nil {
-		return err
+		return nil, ErrInvalidInput
 	}
-	defer tx.Rollback(ctx)
 
-	var profileID string
-	err = tx.QueryRow(ctx, `
+	// 1. Fetch current profile if exists to check status & critical updates
+	var current struct {
+		ID                   string
+		OnboardingStatus     string
+		OperationalStatus    string
+		Qualification        string
+		RegistrationNumber   string
+		BaseLocationAddress  string
+		BaseLatitude         float64
+		BaseLongitude        float64
+	}
+
+	err = r.db.QueryRow(ctx, `
+		SELECT id, onboarding_status, operational_status, qualification, 
+		       COALESCE(registration_number, ''), base_location_address, 
+		       base_latitude, base_longitude
+		FROM therapist_profiles
+		WHERE user_id = $1
+	`, userID).Scan(
+		&current.ID, &current.OnboardingStatus, &current.OperationalStatus, 
+		&current.Qualification, &current.RegistrationNumber, &current.BaseLocationAddress, 
+		&current.BaseLatitude, &current.BaseLongitude,
+	)
+
+	onboardingStatus := OnboardingStatusProfileIncomplete
+	operationalStatus := OperationalStatusInactive
+
+	if err == nil {
+		onboardingStatus = OnboardingStatus(current.OnboardingStatus)
+		operationalStatus = OperationalStatus(current.OperationalStatus)
+
+		// Critical Update Rule: If approved, check if critical fields changed
+		if onboardingStatus == OnboardingStatusApproved {
+			isCriticalFieldChanged := (current.Qualification != req.Qualification) ||
+				(current.RegistrationNumber != req.RegistrationNumber) ||
+				(current.BaseLocationAddress != req.BaseLocationAddress) ||
+				(current.BaseLatitude != req.BaseLatitude) ||
+				(current.BaseLongitude != req.BaseLongitude)
+
+			if isCriticalFieldChanged {
+				onboardingStatus = OnboardingStatusPendingReReview
+				operationalStatus = OperationalStatusInactive
+			}
+		}
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
+	}
+
+	// Determine if profile complete
+	isProfileComplete := (req.FullName != "") &&
+		(req.Gender == "male" || req.Gender == "female" || req.Gender == "other") &&
+		(req.Qualification != "") &&
+		(req.YearsOfExperience >= 0) &&
+		(req.CurrentAddressLine1 != "") &&
+		(req.BaseLocationAddress != "") &&
+		(req.BaseLatitude != 0) &&
+		(req.BaseLongitude != 0) &&
+		(req.PreferredServiceRadiusKM > 0) &&
+		(!dob.IsZero())
+
+	languagesJSON, _ := json.Marshal(req.LanguagesKnown)
+
+	// Perform Upsert
+	_, err = r.db.Exec(ctx, `
 		INSERT INTO therapist_profiles (
-			user_id, registration_number, years_of_experience, qualification_level, 
-			specializations, bio, languages_spoken, default_service_radius_km, updated_at
+			user_id, full_name, gender, date_of_birth, email, 
+			qualification, years_of_experience, registration_number, bio, 
+			languages_known, current_address_line1, current_address_line2, 
+			city, state, pincode, base_location_address, base_latitude, 
+			base_longitude, preferred_service_radius_km, onboarding_status, 
+			operational_status, is_profile_complete, updated_at
 		) VALUES (
-			$1, $2, $3, $4, $5, $6, $7, $8, NOW()
+			$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, 
+			$16, $17, $18, $19, $20, $21, $22, NOW()
 		)
 		ON CONFLICT (user_id) DO UPDATE SET
-			registration_number = EXCLUDED.registration_number,
+			full_name = EXCLUDED.full_name,
+			gender = EXCLUDED.gender,
+			date_of_birth = EXCLUDED.date_of_birth,
+			email = EXCLUDED.email,
+			qualification = EXCLUDED.qualification,
 			years_of_experience = EXCLUDED.years_of_experience,
-			qualification_level = EXCLUDED.qualification_level,
-			specializations = EXCLUDED.specializations,
+			registration_number = EXCLUDED.registration_number,
 			bio = EXCLUDED.bio,
-			languages_spoken = EXCLUDED.languages_spoken,
-			default_service_radius_km = EXCLUDED.default_service_radius_km,
+			languages_known = EXCLUDED.languages_known,
+			current_address_line1 = EXCLUDED.current_address_line1,
+			current_address_line2 = EXCLUDED.current_address_line2,
+			city = EXCLUDED.city,
+			state = EXCLUDED.state,
+			pincode = EXCLUDED.pincode,
+			base_location_address = EXCLUDED.base_location_address,
+			base_latitude = EXCLUDED.base_latitude,
+			base_longitude = EXCLUDED.base_longitude,
+			preferred_service_radius_km = EXCLUDED.preferred_service_radius_km,
+			onboarding_status = EXCLUDED.onboarding_status,
+			operational_status = EXCLUDED.operational_status,
+			is_profile_complete = EXCLUDED.is_profile_complete,
 			updated_at = NOW()
-		RETURNING id
-	`, userID, req.RegistrationNumber, req.YearsOfExperience, req.QualificationLevel,
-		req.Specializations, req.Bio, req.LanguagesSpoken, req.DefaultServiceRadiusKM,
-	).Scan(&profileID)
+	`,
+		userID, req.FullName, req.Gender, dob, req.Email,
+		req.Qualification, req.YearsOfExperience, req.RegistrationNumber, req.Bio,
+		languagesJSON, req.CurrentAddressLine1, req.CurrentAddressLine2,
+		req.City, req.State, req.Pincode, req.BaseLocationAddress, req.BaseLatitude,
+		req.BaseLongitude, req.PreferredServiceRadiusKM, string(onboardingStatus),
+		string(operationalStatus), isProfileComplete,
+	)
 
 	if err != nil {
-		return err
+		return nil, err
 	}
 
-	// Replace Service Areas
-	_, err = tx.Exec(ctx, "DELETE FROM therapist_service_areas WHERE therapist_profile_id = $1", profileID)
-	if err != nil {
-		return err
-	}
-	for _, sa := range req.ServiceAreas {
-		_, err = tx.Exec(ctx, `
-			INSERT INTO therapist_service_areas (therapist_profile_id, city, locality, postal_code, latitude, longitude, radius_km, is_primary)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-		`, profileID, sa.City, sa.Locality, sa.PostalCode, sa.Latitude, sa.Longitude, sa.RadiusKM, sa.IsPrimary)
-		if err != nil {
-			return err
-		}
-	}
-
-	// Replace Availability Templates
-	_, err = tx.Exec(ctx, "DELETE FROM therapist_availability_templates WHERE therapist_profile_id = $1", profileID)
-	if err != nil {
-		return err
-	}
-	for _, at := range req.AvailabilityTemplates {
-		_, err = tx.Exec(ctx, `
-			INSERT INTO therapist_availability_templates (therapist_profile_id, day_of_week, start_time, end_time, is_active)
-			VALUES ($1, $2, $3, $4, $5)
-		`, profileID, at.DayOfWeek, at.StartTime, at.EndTime, at.IsActive)
-		if err != nil {
-			return err
-		}
-	}
-
-	return tx.Commit(ctx)
+	return r.GetProfileByUserID(ctx, userID)
 }
+
 
 func (r *therapistRepositoryImpl) SubmitProfile(ctx context.Context, userID string) error {
 	_, err := r.db.Exec(ctx, `
 		UPDATE therapist_profiles 
-		SET approval_status = 'PENDING_REVIEW', updated_at = NOW() 
-		WHERE user_id = $1 AND approval_status = 'DRAFT'
+		SET onboarding_status = 'pending_review', updated_at = NOW() 
+		WHERE user_id = $1 AND onboarding_status = 'profile_incomplete'
 	`, userID)
 	return err
 }
 
 func (r *therapistRepositoryImpl) GetByUserID(ctx context.Context, userID string) (*Therapist, error) {
 	var t Therapist
-	var status string
+	var onboardingStatus string
 	err := r.db.QueryRow(ctx, `
-		SELECT user_id, status, is_verified, is_visible_for_matching, is_accepting_new_patients, internal_notes, created_at, updated_at
+		SELECT user_id, onboarding_status, is_profile_complete, created_at, updated_at
 		FROM therapist_profiles
 		WHERE user_id = $1
 	`, userID).Scan(
-		&t.UserID, &status, &t.IsVerified, &t.IsVisibleForMatching, &t.IsAcceptingNewPatients, &t.InternalNotes,
-		&t.CreatedAt, &t.UpdatedAt,
+		&t.UserID, &onboardingStatus, &t.IsVerified, &t.CreatedAt, &t.UpdatedAt,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, errors.New("therapist profile not found")
+			return nil, ErrTherapistNotFound
 		}
 		return nil, err
 	}
-	t.Status = TherapistStatus(status)
+	t.Status = TherapistStatus(strings.ToUpper(onboardingStatus))
 	t.ID = t.UserID
+	t.IsVerified = (onboardingStatus == "approved")
 
 	// Fetch balance
 	balance, _ := r.GetBalanceByTherapistID(ctx, userID)
@@ -207,25 +244,227 @@ func (r *therapistRepositoryImpl) GetByUserID(ctx context.Context, userID string
 }
 
 func (r *therapistRepositoryImpl) UpdateStatus(ctx context.Context, userID string, status TherapistStatus, reason *string) error {
-	_, err := r.db.Exec(ctx, "UPDATE therapist_profiles SET approval_status = $2, updated_at = NOW() WHERE user_id = $1", userID, string(status))
+	dbStatus := strings.ToLower(string(status))
+	_, err := r.db.Exec(ctx, `
+		UPDATE therapist_profiles 
+		SET onboarding_status = $2, rejection_reason = $3, updated_at = NOW() 
+		WHERE user_id = $1
+	`, userID, dbStatus, reason)
 	return err
 }
 
 func (r *therapistRepositoryImpl) AdminUpdate(ctx context.Context, userID string, req *AdminUpdateTherapistRequest) (*Therapist, error) {
+	var dbStatus *string
+	if req.Status != nil {
+		s := strings.ToLower(*req.Status)
+		dbStatus = &s
+	}
 	query := `
 		UPDATE therapist_profiles
 		SET
-			approval_status          = COALESCE($2, approval_status),
-			is_verified              = COALESCE($3, is_verified),
-			is_visible_for_matching  = COALESCE($4, is_visible_for_matching),
-			is_accepting_new_patients = COALESCE($5, is_accepting_new_patients),
-			internal_notes           = COALESCE($6, internal_notes),
-			updated_at               = NOW()
+			onboarding_status = COALESCE($2, onboarding_status),
+			is_profile_complete = COALESCE($3, is_profile_complete),
+			updated_at          = NOW()
 		WHERE user_id = $1
 	`
-	_, err := r.db.Exec(ctx, query, userID, req.Status, req.IsVerified, req.IsVisibleForMatching, req.IsAcceptingNewPatients, req.InternalNotes)
+	_, err := r.db.Exec(ctx, query, userID, dbStatus, req.IsVerified)
 	if err != nil {
 		return nil, err
 	}
 	return r.GetByUserID(ctx, userID)
 }
+
+func (r *therapistRepositoryImpl) GetOnboardingStatusData(ctx context.Context, userID string) (*OnboardingStatusResponseData, error) {
+	var p struct {
+		ID                string
+		OnboardingStatus  string
+		OperationalStatus string
+		IsProfileComplete bool
+	}
+
+	err := r.db.QueryRow(ctx, `
+		SELECT id, onboarding_status, operational_status, is_profile_complete
+		FROM therapist_profiles
+		WHERE user_id = $1
+	`, userID).Scan(&p.ID, &p.OnboardingStatus, &p.OperationalStatus, &p.IsProfileComplete)
+
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			// Profile does not exist yet (first-time login)
+			return &OnboardingStatusResponseData{
+				OnboardingStatus:     string(OnboardingStatusProfileIncomplete),
+				OperationalStatus:    string(OperationalStatusInactive),
+				IsProfileComplete:    false,
+				HasRequiredDocuments: false,
+				HasAvailability:      false,
+				HasTherapyTypes:      false,
+				CanSubmitForReview:   false,
+				NextStep:             "complete_profile",
+			}, nil
+		}
+		return nil, err
+	}
+
+	// Check therapy types
+	var hasTherapyTypes bool
+	err = r.db.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM therapist_therapy_types
+			WHERE therapist_profile_id = $1 AND is_active = true
+		)
+	`, p.ID).Scan(&hasTherapyTypes)
+	if err != nil {
+		return nil, err
+	}
+
+	// Check availability templates/windows
+	var hasAvailability bool
+	err = r.db.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM therapist_availability_windows
+			WHERE therapist_profile_id = $1 AND is_active = true
+		)
+	`, p.ID).Scan(&hasAvailability)
+	if err != nil {
+		return nil, err
+	}
+
+	// Check if required documents are uploaded
+	var mandDocCount int
+	err = r.db.QueryRow(ctx, `
+		SELECT COUNT(DISTINCT document_type)
+		FROM therapist_documents
+		WHERE therapist_profile_id = $1 
+		  AND status = 'submitted' 
+		  AND document_type IN ('government_id', 'qualification_certificate')
+	`, p.ID).Scan(&mandDocCount)
+	if err != nil {
+		return nil, err
+	}
+	hasRequiredDocuments := (mandDocCount == 2)
+
+	// Calculate state machine
+	canSubmitForReview := p.IsProfileComplete && hasTherapyTypes && hasRequiredDocuments && hasAvailability
+	nextStep := CalculateNextStep(OnboardingStatus(p.OnboardingStatus), p.IsProfileComplete, hasTherapyTypes, hasRequiredDocuments, hasAvailability)
+
+
+	return &OnboardingStatusResponseData{
+		OnboardingStatus:     p.OnboardingStatus,
+		OperationalStatus:    p.OperationalStatus,
+		IsProfileComplete:    p.IsProfileComplete,
+		HasRequiredDocuments: hasRequiredDocuments,
+		HasAvailability:      hasAvailability,
+		HasTherapyTypes:      hasTherapyTypes,
+		CanSubmitForReview:   canSubmitForReview,
+		NextStep:             nextStep,
+	}, nil
+}
+
+func (r *therapistRepositoryImpl) UpdateTherapyTypes(ctx context.Context, userID string, codes []string) error {
+	uniqueMap := make(map[string]bool)
+	for _, c := range codes {
+		uniqueMap[c] = true
+	}
+	uniqueCodes := make([]string, 0, len(uniqueMap))
+	for c := range uniqueMap {
+		uniqueCodes = append(uniqueCodes, c)
+	}
+
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	var p struct {
+		ID               string
+		OnboardingStatus string
+	}
+	err = tx.QueryRow(ctx, `
+		SELECT id, onboarding_status
+		FROM therapist_profiles
+		WHERE user_id = $1
+	`, userID).Scan(&p.ID, &p.OnboardingStatus)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrTherapistNotFound
+		}
+		return err
+	}
+
+	var activeCount int
+	err = tx.QueryRow(ctx, `
+		SELECT COUNT(*)
+		FROM therapy_types
+		WHERE is_active = true AND code = ANY($1)
+	`, uniqueCodes).Scan(&activeCount)
+	if err != nil {
+		return err
+	}
+
+	if activeCount != len(uniqueCodes) {
+		return ErrInvalidInput
+	}
+
+	if OnboardingStatus(p.OnboardingStatus) == OnboardingStatusApproved {
+		rows, err := tx.Query(ctx, `
+			SELECT therapy_type_code
+			FROM therapist_therapy_types
+			WHERE therapist_profile_id = $1 AND is_active = true
+		`, p.ID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+
+		currentCodes := make(map[string]bool)
+		for rows.Next() {
+			var code string
+			if err := rows.Scan(&code); err == nil {
+				currentCodes[code] = true
+			}
+		}
+
+		isDifferent := len(currentCodes) != len(uniqueCodes)
+		if !isDifferent {
+			for _, code := range uniqueCodes {
+				if !currentCodes[code] {
+					isDifferent = true
+					break
+				}
+			}
+		}
+
+		if isDifferent {
+			_, err = tx.Exec(ctx, `
+				UPDATE therapist_profiles
+				SET onboarding_status = 'pending_re_review', operational_status = 'inactive', updated_at = NOW()
+				WHERE id = $1
+			`, p.ID)
+			if err != nil {
+				return err
+			}
+		}
+	}
+
+	_, err = tx.Exec(ctx, `
+		DELETE FROM therapist_therapy_types
+		WHERE therapist_profile_id = $1
+	`, p.ID)
+	if err != nil {
+		return err
+	}
+
+	for _, code := range uniqueCodes {
+		_, err = tx.Exec(ctx, `
+			INSERT INTO therapist_therapy_types (therapist_profile_id, therapy_type_code, is_active, created_at, updated_at)
+			VALUES ($1, $2, true, NOW(), NOW())
+		`, p.ID, code)
+		if err != nil {
+			return err
+		}
+	}
+
+	return tx.Commit(ctx)
+}
+

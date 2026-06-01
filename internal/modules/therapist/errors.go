@@ -1,10 +1,15 @@
 package therapist
 
-import "errors"
+import (
+	"net/http"
+
+	apperrors "github.com/elvis902/physio-backend/internal/common/errors"
+)
 
 var (
-	ErrTherapistNotFound = errors.New("therapist profile not found")
-	ErrInvalidInput      = errors.New("invalid input")
-	ErrUpdateFailed      = errors.New("failed to update therapist profile")
-	ErrForbidden         = errors.New("forbidden")
+	ErrTherapistNotFound = apperrors.New("THERAPIST_NOT_FOUND", "Therapist profile not found", http.StatusNotFound)
+	ErrInvalidInput      = apperrors.New("INVALID_INPUT", "Invalid request input", http.StatusBadRequest)
+	ErrUpdateFailed      = apperrors.New("UPDATE_FAILED", "Failed to update therapist profile", http.StatusInternalServerError)
+	ErrForbidden         = apperrors.Forbidden("")
 )
+

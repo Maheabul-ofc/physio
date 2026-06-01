@@ -11,13 +11,15 @@ import (
 type TherapistService interface {
 	GetTherapistBalance(ctx context.Context, therapistID string) (*BalanceResponse, error)
 	GetTherapistProfile(ctx context.Context, userID string) (*TherapistProfile, error)
-	UpdateTherapistProfile(ctx context.Context, userID string, req *UpdateTherapistProfileRequest) error
+	UpdateTherapistProfile(ctx context.Context, userID string, req *UpdateTherapistProfileRequest) (*UpdateTherapistProfileResponse, error)
 	SubmitProfile(ctx context.Context, userID string) error
 	GetTherapist(ctx context.Context, userID string) (*Therapist, error)
 	AdminUpdateTherapistProfile(ctx context.Context, userID string, req *AdminUpdateTherapistRequest) (*Therapist, error)
 	Approve(ctx context.Context, userID string) error
 	Reject(ctx context.Context, userID string, reason string) error
 	Suspend(ctx context.Context, userID string, reason string) error
+	GetOnboardingStatus(ctx context.Context, userID string) (*OnboardingStatusResponseData, error)
+	UpdateTherapyTypes(ctx context.Context, userID string, req *UpdateTherapyTypesRequest) (*UpdateTherapyTypesResponse, error)
 }
 
 type therapistService struct {
@@ -52,10 +54,27 @@ func (s *therapistService) GetTherapistProfile(ctx context.Context, userID strin
 	return s.repo.GetProfileByUserID(ctx, userID)
 }
 
-func (s *therapistService) UpdateTherapistProfile(ctx context.Context, userID string, req *UpdateTherapistProfileRequest) error {
+func (s *therapistService) UpdateTherapistProfile(ctx context.Context, userID string, req *UpdateTherapistProfileRequest) (*UpdateTherapistProfileResponse, error) {
 	logger.Info("Updating therapist profile", zap.String("userID", userID))
-	return s.repo.UpsertProfile(ctx, userID, req)
+	
+	profile, err := s.repo.UpsertProfile(ctx, userID, req)
+	if err != nil {
+		return nil, err
+	}
+
+	statusData, err := s.repo.GetOnboardingStatusData(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+
+	return &UpdateTherapistProfileResponse{
+		TherapistProfileID: profile.ID,
+		OnboardingStatus:   string(profile.OnboardingStatus),
+		IsProfileComplete:  profile.IsProfileComplete,
+		NextStep:           statusData.NextStep,
+	}, nil
 }
+
 
 func (s *therapistService) SubmitProfile(ctx context.Context, userID string) error {
 	logger.Info("Submitting therapist profile for review", zap.String("userID", userID))
@@ -85,3 +104,28 @@ func (s *therapistService) Suspend(ctx context.Context, userID string, reason st
 	logger.Info("Admin suspending therapist", zap.String("userID", userID), zap.String("reason", reason))
 	return s.repo.UpdateStatus(ctx, userID, StatusSuspended, &reason)
 }
+
+func (s *therapistService) GetOnboardingStatus(ctx context.Context, userID string) (*OnboardingStatusResponseData, error) {
+	logger.Info("Fetching onboarding status", zap.String("userID", userID))
+	return s.repo.GetOnboardingStatusData(ctx, userID)
+}
+
+func (s *therapistService) UpdateTherapyTypes(ctx context.Context, userID string, req *UpdateTherapyTypesRequest) (*UpdateTherapyTypesResponse, error) {
+	logger.Info("Updating therapist therapy types", zap.String("userID", userID))
+
+	err := s.repo.UpdateTherapyTypes(ctx, userID, req.TherapyTypeCodes)
+	if err != nil {
+		return nil, err
+	}
+
+	statusData, err := s.repo.GetOnboardingStatusData(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+
+	return &UpdateTherapyTypesResponse{
+		TherapyTypeCodes: req.TherapyTypeCodes,
+		NextStep:         statusData.NextStep,
+	}, nil
+}
+
