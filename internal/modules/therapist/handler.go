@@ -238,4 +238,3 @@ func (h *TherapistHandler) UpdateTherapyTypes(w http.ResponseWriter, r *http.Req
 
 	response.OK(w, res, "Therapy types updated successfully")
 }
-

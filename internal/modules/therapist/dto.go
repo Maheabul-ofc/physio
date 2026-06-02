@@ -25,8 +25,8 @@ type UpdateTherapistProfileRequest struct {
 	State                    string   `json:"state"`
 	Pincode                  string   `json:"pincode"`
 	BaseLocationAddress      string   `json:"base_location_address" validate:"required"`
-	BaseLatitude             float64  `json:"base_latitude" validate:"required"`
-	BaseLongitude            float64  `json:"base_longitude" validate:"required"`
+	BaseLatitude             *float64 `json:"base_latitude" validate:"required"`
+	BaseLongitude            *float64 `json:"base_longitude" validate:"required"`
 	PreferredServiceRadiusKM int      `json:"preferred_service_radius_km" validate:"gt=0"`
 }
 

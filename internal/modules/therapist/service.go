@@ -78,6 +78,15 @@ func (s *therapistService) UpdateTherapistProfile(ctx context.Context, userID st
 
 func (s *therapistService) SubmitProfile(ctx context.Context, userID string) error {
 	logger.Info("Submitting therapist profile for review", zap.String("userID", userID))
+
+	statusData, err := s.repo.GetOnboardingStatusData(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if !statusData.CanSubmitForReview {
+		return ErrInvalidInput
+	}
+
 	return s.repo.SubmitProfile(ctx, userID)
 }
 

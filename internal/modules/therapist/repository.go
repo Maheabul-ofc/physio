@@ -128,8 +128,8 @@ func (r *therapistRepositoryImpl) UpsertProfile(ctx context.Context, userID stri
 			isCriticalFieldChanged := (current.Qualification != req.Qualification) ||
 				(current.RegistrationNumber != req.RegistrationNumber) ||
 				(current.BaseLocationAddress != req.BaseLocationAddress) ||
-				(current.BaseLatitude != req.BaseLatitude) ||
-				(current.BaseLongitude != req.BaseLongitude)
+				(req.BaseLatitude != nil && current.BaseLatitude != *req.BaseLatitude) ||
+				(req.BaseLongitude != nil && current.BaseLongitude != *req.BaseLongitude)
 
 			if isCriticalFieldChanged {
 				onboardingStatus = OnboardingStatusPendingReReview
@@ -147,8 +147,8 @@ func (r *therapistRepositoryImpl) UpsertProfile(ctx context.Context, userID stri
 		(req.YearsOfExperience >= 0) &&
 		(req.CurrentAddressLine1 != "") &&
 		(req.BaseLocationAddress != "") &&
-		(req.BaseLatitude != 0) &&
-		(req.BaseLongitude != 0) &&
+		(req.BaseLatitude != nil) &&
+		(req.BaseLongitude != nil) &&
 		(req.PreferredServiceRadiusKM > 0) &&
 		(!dob.IsZero())
 
@@ -335,7 +335,8 @@ func (r *therapistRepositoryImpl) GetOnboardingStatusData(ctx context.Context, u
 		SELECT COUNT(DISTINCT document_type)
 		FROM therapist_documents
 		WHERE therapist_profile_id = $1 
-		  AND status = 'submitted' 
+		  AND is_active = TRUE
+		  AND verification_status IN ('PENDING', 'VERIFIED') 
 		  AND document_type IN ('government_id', 'qualification_certificate')
 	`, p.ID).Scan(&mandDocCount)
 	if err != nil {
