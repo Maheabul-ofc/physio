@@ -18,7 +18,9 @@ type TherapistRepository interface {
 	UpsertProfile(ctx context.Context, userID string, req *UpdateTherapistProfileRequest) (*TherapistProfile, error)
 	SubmitProfile(ctx context.Context, userID string) error
 	GetByUserID(ctx context.Context, userID string) (*Therapist, error)
-	UpdateStatus(ctx context.Context, userID string, status TherapistStatus, reason *string) error
+	Approve(ctx context.Context, userID string) error
+	Reject(ctx context.Context, userID string, reason *string) error
+	Suspend(ctx context.Context, userID string, reason *string) error
 	AdminUpdate(ctx context.Context, userID string, req *AdminUpdateTherapistRequest) (*Therapist, error)
 	GetOnboardingStatusData(ctx context.Context, userID string) (*OnboardingStatusResponseData, error)
 	UpdateTherapyTypes(ctx context.Context, userID string, codes []string) error
@@ -34,15 +36,9 @@ func NewTherapistRepository(db *pgxpool.Pool) TherapistRepository {
 }
 
 func (r *therapistRepositoryImpl) GetBalanceByTherapistID(ctx context.Context, therapistID string) (decimal.Decimal, error) {
-	var balance decimal.Decimal
-	err := r.db.QueryRow(ctx, "SELECT balance FROM therapist_balances WHERE therapist_id = $1", therapistID).Scan(&balance)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return decimal.Zero, nil
-		}
-		return decimal.Decimal{}, err
-	}
-	return balance, nil
+	// TODO: Query therapist_commission_balances once the table is created in a later migration step
+	// For MVP onboarding, simply return 0
+	return decimal.Zero, nil
 }
 
 func (r *therapistRepositoryImpl) GetProfileByUserID(ctx context.Context, userID string) (*TherapistProfile, error) {
@@ -83,12 +79,25 @@ func (r *therapistRepositoryImpl) GetProfileByUserID(ctx context.Context, userID
 	p.OnboardingStatus = OnboardingStatus(onboardingStatus)
 	p.OperationalStatus = OperationalStatus(operationalStatus)
 
+	// Fetch therapy types
+	rows, err := r.db.Query(ctx, "SELECT therapy_type_code FROM therapist_therapy_types WHERE therapist_profile_id = $1 AND is_active = true", p.ID)
+	if err == nil {
+		defer rows.Close()
+		p.TherapyTypes = []string{}
+		for rows.Next() {
+			var code string
+			if rows.Scan(&code) == nil {
+				p.TherapyTypes = append(p.TherapyTypes, code)
+			}
+		}
+	}
+
 	return &p, nil
 }
 
 func (r *therapistRepositoryImpl) UpsertProfile(ctx context.Context, userID string, req *UpdateTherapistProfileRequest) (*TherapistProfile, error) {
 	dob, err := time.Parse("2006-01-02", req.DateOfBirth)
-	if err != nil {
+	if err != nil || dob.After(time.Now()) {
 		return nil, ErrInvalidInput
 	}
 
@@ -126,7 +135,7 @@ func (r *therapistRepositoryImpl) UpsertProfile(ctx context.Context, userID stri
 		// Critical Update Rule: If approved, check if critical fields changed
 		if onboardingStatus == OnboardingStatusApproved {
 			isCriticalFieldChanged := (current.Qualification != req.Qualification) ||
-				(current.RegistrationNumber != req.RegistrationNumber) ||
+				(req.RegistrationNumber != nil && current.RegistrationNumber != *req.RegistrationNumber) ||
 				(current.BaseLocationAddress != req.BaseLocationAddress) ||
 				(req.BaseLatitude != nil && current.BaseLatitude != *req.BaseLatitude) ||
 				(req.BaseLongitude != nil && current.BaseLongitude != *req.BaseLongitude)
@@ -211,7 +220,7 @@ func (r *therapistRepositoryImpl) SubmitProfile(ctx context.Context, userID stri
 	_, err := r.db.Exec(ctx, `
 		UPDATE therapist_profiles 
 		SET onboarding_status = 'pending_review', updated_at = NOW() 
-		WHERE user_id = $1 AND onboarding_status = 'profile_incomplete'
+		WHERE user_id = $1 AND onboarding_status IN ('profile_incomplete', 'rejected')
 	`, userID)
 	return err
 }
@@ -232,7 +241,7 @@ func (r *therapistRepositoryImpl) GetByUserID(ctx context.Context, userID string
 		}
 		return nil, err
 	}
-	t.Status = TherapistStatus(strings.ToUpper(onboardingStatus))
+	t.Status = strings.ToUpper(onboardingStatus)
 	t.ID = t.UserID
 	t.IsVerified = (onboardingStatus == "approved")
 
@@ -243,13 +252,37 @@ func (r *therapistRepositoryImpl) GetByUserID(ctx context.Context, userID string
 	return &t, nil
 }
 
-func (r *therapistRepositoryImpl) UpdateStatus(ctx context.Context, userID string, status TherapistStatus, reason *string) error {
-	dbStatus := strings.ToLower(string(status))
+func (r *therapistRepositoryImpl) Approve(ctx context.Context, userID string) error {
 	_, err := r.db.Exec(ctx, `
 		UPDATE therapist_profiles 
-		SET onboarding_status = $2, rejection_reason = $3, updated_at = NOW() 
+		SET 
+			operational_status = CASE 
+				WHEN onboarding_status = 'pending_re_review' THEN 'active'
+				ELSE operational_status
+			END,
+			onboarding_status = 'approved', 
+			approved_at = NOW(),
+			updated_at = NOW() 
 		WHERE user_id = $1
-	`, userID, dbStatus, reason)
+	`, userID)
+	return err
+}
+
+func (r *therapistRepositoryImpl) Reject(ctx context.Context, userID string, reason *string) error {
+	_, err := r.db.Exec(ctx, `
+		UPDATE therapist_profiles 
+		SET onboarding_status = 'rejected', rejection_reason = $2, rejected_at = NOW(), updated_at = NOW() 
+		WHERE user_id = $1
+	`, userID, reason)
+	return err
+}
+
+func (r *therapistRepositoryImpl) Suspend(ctx context.Context, userID string, reason *string) error {
+	_, err := r.db.Exec(ctx, `
+		UPDATE therapist_profiles 
+		SET operational_status = 'suspended', updated_at = NOW() 
+		WHERE user_id = $1
+	`, userID)
 	return err
 }
 
@@ -335,8 +368,7 @@ func (r *therapistRepositoryImpl) GetOnboardingStatusData(ctx context.Context, u
 		SELECT COUNT(DISTINCT document_type)
 		FROM therapist_documents
 		WHERE therapist_profile_id = $1 
-		  AND is_active = TRUE
-		  AND verification_status IN ('PENDING', 'VERIFIED') 
+		  AND status = 'submitted'
 		  AND document_type IN ('government_id', 'qualification_certificate')
 	`, p.ID).Scan(&mandDocCount)
 	if err != nil {
@@ -345,7 +377,8 @@ func (r *therapistRepositoryImpl) GetOnboardingStatusData(ctx context.Context, u
 	hasRequiredDocuments := (mandDocCount == 2)
 
 	// Calculate state machine
-	canSubmitForReview := p.IsProfileComplete && hasTherapyTypes && hasRequiredDocuments && hasAvailability
+	isSubmittableStatus := (p.OnboardingStatus == string(OnboardingStatusProfileIncomplete) || p.OnboardingStatus == string(OnboardingStatusRejected))
+	canSubmitForReview := isSubmittableStatus && p.IsProfileComplete && hasTherapyTypes && hasRequiredDocuments && hasAvailability
 	nextStep := CalculateNextStep(OnboardingStatus(p.OnboardingStatus), p.IsProfileComplete, hasTherapyTypes, hasRequiredDocuments, hasAvailability)
 
 
@@ -449,7 +482,8 @@ func (r *therapistRepositoryImpl) UpdateTherapyTypes(ctx context.Context, userID
 	}
 
 	_, err = tx.Exec(ctx, `
-		DELETE FROM therapist_therapy_types
+		UPDATE therapist_therapy_types
+		SET is_active = false, updated_at = NOW()
 		WHERE therapist_profile_id = $1
 	`, p.ID)
 	if err != nil {
@@ -460,6 +494,8 @@ func (r *therapistRepositoryImpl) UpdateTherapyTypes(ctx context.Context, userID
 		_, err = tx.Exec(ctx, `
 			INSERT INTO therapist_therapy_types (therapist_profile_id, therapy_type_code, is_active, created_at, updated_at)
 			VALUES ($1, $2, true, NOW(), NOW())
+			ON CONFLICT (therapist_profile_id, therapy_type_code)
+			DO UPDATE SET is_active = true, updated_at = NOW()
 		`, p.ID, code)
 		if err != nil {
 			return err

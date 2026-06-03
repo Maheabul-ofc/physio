@@ -41,7 +41,7 @@ func (s *therapistService) GetTherapistBalance(ctx context.Context, therapistID 
 
 	status := "ACTIVE"
 	if balance.LessThan(decimal.Zero) {
-		status = string(StatusLowBal)
+		status = "LOW_BALANCE"
 	}
 
 	return &BalanceResponse{
@@ -101,17 +101,17 @@ func (s *therapistService) AdminUpdateTherapistProfile(ctx context.Context, user
 
 func (s *therapistService) Approve(ctx context.Context, userID string) error {
 	logger.Info("Admin approving therapist", zap.String("userID", userID))
-	return s.repo.UpdateStatus(ctx, userID, StatusApproved, nil)
+	return s.repo.Approve(ctx, userID)
 }
 
 func (s *therapistService) Reject(ctx context.Context, userID string, reason string) error {
 	logger.Info("Admin rejecting therapist", zap.String("userID", userID), zap.String("reason", reason))
-	return s.repo.UpdateStatus(ctx, userID, StatusRejected, &reason)
+	return s.repo.Reject(ctx, userID, &reason)
 }
 
 func (s *therapistService) Suspend(ctx context.Context, userID string, reason string) error {
 	logger.Info("Admin suspending therapist", zap.String("userID", userID), zap.String("reason", reason))
-	return s.repo.UpdateStatus(ctx, userID, StatusSuspended, &reason)
+	return s.repo.Suspend(ctx, userID, &reason)
 }
 
 func (s *therapistService) GetOnboardingStatus(ctx context.Context, userID string) (*OnboardingStatusResponseData, error) {

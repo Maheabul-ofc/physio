@@ -25,21 +25,12 @@ const (
 	OperationalStatusSuspended OperationalStatus = "suspended"
 )
 
-type TherapistStatus string
 
-const (
-	StatusDraft         TherapistStatus = "DRAFT"
-	StatusPendingReview TherapistStatus = "PENDING_REVIEW"
-	StatusApproved      TherapistStatus = "APPROVED"
-	StatusRejected      TherapistStatus = "REJECTED"
-	StatusSuspended     TherapistStatus = "SUSPENDED"
-	StatusLowBal       TherapistStatus = "LOW_BALANCE"
-)
 
 type Therapist struct {
 	ID                     string          `json:"id"`
 	UserID                 string          `json:"user_id"`
-	Status                 TherapistStatus `json:"status"`
+	Status                 string          `json:"status"`
 	IsVerified             bool            `json:"is_verified"`
 	IsVisibleForMatching   bool            `json:"is_visible_for_matching"`
 	IsAcceptingNewPatients bool            `json:"is_accepting_new_patients"`
@@ -62,6 +53,7 @@ type TherapistProfile struct {
 	RegistrationNumber       *string           `json:"registration_number"`
 	Bio                      *string           `json:"bio"`
 	LanguagesKnown           []string          `json:"languages_known"`
+	TherapyTypes             []string          `json:"therapy_types"`
 	CurrentAddressLine1      string            `json:"current_address_line1"`
 	CurrentAddressLine2      *string           `json:"current_address_line2"`
 	City                     *string           `json:"city"`

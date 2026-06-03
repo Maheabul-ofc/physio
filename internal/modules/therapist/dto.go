@@ -13,17 +13,17 @@ type UpdateTherapistProfileRequest struct {
 	FullName                 string   `json:"full_name" validate:"required"`
 	Gender                   string   `json:"gender" validate:"required,oneof=male female other"`
 	DateOfBirth              string   `json:"date_of_birth" validate:"required"`
-	Email                    string   `json:"email"`
+	Email                    *string  `json:"email"`
 	Qualification            string   `json:"qualification" validate:"required"`
 	YearsOfExperience        int      `json:"years_of_experience" validate:"gte=0"`
-	RegistrationNumber       string   `json:"registration_number"`
+	RegistrationNumber       *string  `json:"registration_number"`
 	LanguagesKnown           []string `json:"languages_known"`
-	Bio                      string   `json:"bio"`
+	Bio                      *string  `json:"bio"`
 	CurrentAddressLine1      string   `json:"current_address_line1" validate:"required"`
-	CurrentAddressLine2      string   `json:"current_address_line2"`
-	City                     string   `json:"city"`
-	State                    string   `json:"state"`
-	Pincode                  string   `json:"pincode"`
+	CurrentAddressLine2      *string  `json:"current_address_line2"`
+	City                     *string  `json:"city"`
+	State                    *string  `json:"state"`
+	Pincode                  *string  `json:"pincode"`
 	BaseLocationAddress      string   `json:"base_location_address" validate:"required"`
 	BaseLatitude             *float64 `json:"base_latitude" validate:"required"`
 	BaseLongitude            *float64 `json:"base_longitude" validate:"required"`
