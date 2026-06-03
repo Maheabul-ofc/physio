@@ -48,17 +48,16 @@ CREATE TABLE otp_attempts (
 
     ip_address INET NULL,
     user_agent TEXT NULL,
-    device_id VARCHAR(128) NULL,
 
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 
     CONSTRAINT chk_otp_attempts_status CHECK (
-        status IN ('sent', 'verified', 'failed', 'expired', 'SENT', 'VERIFIED', 'FAILED', 'EXPIRED')
+        status IN ('sent', 'verified', 'failed', 'expired')
     ),
 
     CONSTRAINT chk_otp_attempts_purpose CHECK (
-        purpose ~ '^[a-zA-Z][a-zA-Z0-9_]*$'
+        purpose ~ '^[a-z][a-z0-9_]*$'
     )
 );
 
@@ -100,7 +99,7 @@ CREATE TABLE auth_challenges (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 
     CONSTRAINT chk_auth_challenges_status CHECK (
-        status IN ('pending', 'otp_sent', 'completed', 'expired', 'failed', 'PENDING', 'OTP_SENT', 'COMPLETED', 'EXPIRED', 'FAILED')
+        status IN ('pending', 'otp_sent', 'completed', 'expired', 'failed')
     )
 );
 
@@ -125,7 +124,6 @@ CREATE TABLE user_sessions (
     user_id UUID NOT NULL REFERENCES users(id),
 
     refresh_token_hash TEXT NOT NULL,
-    auth_strength VARCHAR(64) NOT NULL,
 
     platform VARCHAR(32) NULL,
     device_id VARCHAR(128) NULL,

@@ -3,16 +3,16 @@ package auth
 type UserType string
 
 const (
-	UserTypePatient   UserType = "PATIENT"
-	UserTypeTherapist UserType = "THERAPIST"
-	UserTypeAdmin     UserType = "ADMIN"
+	UserTypePatient   UserType = "patient"
+	UserTypeTherapist UserType = "therapist"
+	UserTypeAdmin     UserType = "admin"
 )
 
 const (
-	RolePatient    = "PATIENT"
-	RoleTherapist  = "THERAPIST"
-	RoleAdmin      = "ADMIN"
-	RoleSuperAdmin = "SUPER_ADMIN"
+	RolePatient    = "patient"
+	RoleTherapist  = "therapist"
+	RoleAdmin      = "admin"
+	RoleSuperAdmin = "super_admin"
 )
 
 type AuthUser struct {

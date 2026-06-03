@@ -1,6 +1,7 @@
 package therapist
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -107,28 +108,40 @@ type TherapistDocument struct {
 	UpdatedAt          time.Time  `json:"updated_at"`
 }
 
-func CalculateNextStep(status OnboardingStatus, isProfileComplete, hasTherapyTypes, hasRequiredDocuments, hasAvailability bool) string {
-	switch status {
-	case OnboardingStatusApproved:
-		return "approved"
-	case OnboardingStatusPendingReview:
-		return "wait_for_admin_review"
-	case OnboardingStatusPendingReReview:
-		return "pending_re_review"
-	case OnboardingStatusRejected:
-		return "rejected_update_and_resubmit"
-	default:
-		if !isProfileComplete {
-			return "complete_profile"
-		} else if !hasTherapyTypes {
-			return "select_therapy_types"
-		} else if !hasRequiredDocuments {
-			return "upload_documents"
-		} else if !hasAvailability {
-			return "add_availability"
-		} else {
-			return "submit_for_review"
-		}
-	}
+type TherapistTherapyType struct {
+	ID                 string    `json:"id"`
+	TherapistProfileID string    `json:"therapist_profile_id"`
+	TherapyTypeCode    string    `json:"therapy_type_code"`
+	IsActive           bool      `json:"is_active"`
+	CreatedAt          time.Time `json:"created_at"`
+	UpdatedAt          time.Time `json:"updated_at"`
+}
+
+type TherapistOnboardingReview struct {
+	ID                 string          `json:"id"`
+	TherapistProfileID string          `json:"therapist_profile_id"`
+	ReviewType         string          `json:"review_type"`
+	Status             string          `json:"status"`
+	SubmittedAt        time.Time       `json:"submitted_at"`
+	ReviewedByUserID   *string         `json:"reviewed_by_user_id"`
+	ReviewedAt         *time.Time      `json:"reviewed_at"`
+	ReviewNote         *string         `json:"review_note"`
+	RejectionReason    *string         `json:"rejection_reason"`
+	ProfileSnapshot    json.RawMessage `json:"profile_snapshot"`
+	DocumentSnapshot   json.RawMessage `json:"document_snapshot"`
+	CreatedAt          time.Time       `json:"created_at"`
+	UpdatedAt          time.Time       `json:"updated_at"`
+}
+
+type TherapistStatusHistory struct {
+	ID                 string          `json:"id"`
+	TherapistProfileID string          `json:"therapist_profile_id"`
+	OldStatus          *string         `json:"old_status"`
+	NewStatus          string          `json:"new_status"`
+	Reason             *string         `json:"reason"`
+	ChangedByUserID    *string         `json:"changed_by_user_id"`
+	ChangeSource       string          `json:"change_source"`
+	Metadata           json.RawMessage `json:"metadata"`
+	CreatedAt          time.Time       `json:"created_at"`
 }
 
