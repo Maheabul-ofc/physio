@@ -1,6 +1,8 @@
 package therapist
 
 import (
+	"time"
+
 	"github.com/shopspring/decimal"
 )
 
@@ -37,13 +39,12 @@ type UpdateTherapistProfileResponse struct {
 	NextStep           string `json:"next_step"`
 }
 
-
 type AdminUpdateTherapistRequest struct {
-	Status                *string `json:"status"`
-	IsVerified            *bool   `json:"is_verified"`
-	IsVisibleForMatching  *bool   `json:"is_visible_for_matching"`
+	Status                 *string `json:"status"`
+	IsVerified             *bool   `json:"is_verified"`
+	IsVisibleForMatching   *bool   `json:"is_visible_for_matching"`
 	IsAcceptingNewPatients *bool   `json:"is_accepting_new_patients"`
-	InternalNotes         *string `json:"internal_notes"`
+	InternalNotes          *string `json:"internal_notes"`
 }
 
 type AdminRejectTherapistRequest struct {
@@ -74,4 +75,27 @@ type UpdateTherapyTypesResponse struct {
 	NextStep         string   `json:"next_step"`
 }
 
+type AvailabilityWindowDto struct {
+	DayOfWeek int    `json:"day_of_week" validate:"gte=0,lte=6"`
+	StartTime string `json:"start_time" validate:"required"`
+	EndTime   string `json:"end_time" validate:"required"`
+}
 
+type UpdateAvailabilityRequest struct {
+	AvailabilityWindows []AvailabilityWindowDto `json:"availability_windows" validate:"required,min=1"`
+}
+
+type UpdateAvailabilityResponse struct {
+	AvailabilityCount int    `json:"availability_count"`
+	NextStep          string `json:"next_step"`
+}
+
+type SubmitOnboardingRequest struct {
+	SubmissionNote string `json:"submission_note"`
+}
+
+type SubmitOnboardingResponse struct {
+	OnboardingStatus string    `json:"onboarding_status"`
+	SubmittedAt      time.Time `json:"submitted_at"`
+	Message          string    `json:"message"`
+}

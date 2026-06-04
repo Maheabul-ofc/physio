@@ -16,7 +16,9 @@ type TherapistRepository interface {
 	GetBalanceByTherapistID(ctx context.Context, therapistID string) (decimal.Decimal, error)
 	GetProfileByUserID(ctx context.Context, userID string) (*TherapistProfile, error)
 	UpsertProfile(ctx context.Context, userID string, req *UpdateTherapistProfileRequest) (*TherapistProfile, error)
-	SubmitProfile(ctx context.Context, userID string) error
+	SubmitProfile(ctx context.Context, userID string, note string) error
+	GetAvailability(ctx context.Context, userID string) ([]TherapistAvailabilityWindow, error)
+	ReplaceAvailability(ctx context.Context, userID string, windows []AvailabilityWindowDto) error
 	GetByUserID(ctx context.Context, userID string) (*Therapist, error)
 	Approve(ctx context.Context, userID string) error
 	Reject(ctx context.Context, userID string, reason *string) error
@@ -216,13 +218,136 @@ func (r *therapistRepositoryImpl) UpsertProfile(ctx context.Context, userID stri
 }
 
 
-func (r *therapistRepositoryImpl) SubmitProfile(ctx context.Context, userID string) error {
-	_, err := r.db.Exec(ctx, `
+func (r *therapistRepositoryImpl) SubmitProfile(ctx context.Context, userID string, note string) error {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	var p struct {
+		ID               string
+		OnboardingStatus string
+	}
+	err = tx.QueryRow(ctx, `
+		SELECT id, onboarding_status
+		FROM therapist_profiles 
+		WHERE user_id = $1
+	`, userID).Scan(&p.ID, &p.OnboardingStatus)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrTherapistNotFound
+		}
+		return err
+	}
+
+	if p.OnboardingStatus != string(OnboardingStatusProfileIncomplete) &&
+		p.OnboardingStatus != string(OnboardingStatusRejected) &&
+		p.OnboardingStatus != string(OnboardingStatusPendingReReview) {
+		return errors.New("cannot submit profile in current state")
+	}
+
+	reviewType := "initial_review"
+	if p.OnboardingStatus == string(OnboardingStatusPendingReReview) {
+		reviewType = "re_review"
+	}
+
+	_, err = tx.Exec(ctx, `
 		UPDATE therapist_profiles 
 		SET onboarding_status = 'pending_review', updated_at = NOW() 
-		WHERE user_id = $1 AND onboarding_status IN ('profile_incomplete', 'rejected')
-	`, userID)
-	return err
+		WHERE id = $1
+	`, p.ID)
+	if err != nil {
+		return err
+	}
+
+	var reviewNote *string
+	if note != "" {
+		reviewNote = &note
+	}
+
+	_, err = tx.Exec(ctx, `
+		INSERT INTO therapist_onboarding_reviews (
+			therapist_profile_id, review_type, status, submitted_at, review_note, created_at, updated_at
+		) VALUES (
+			$1, $2, 'pending', NOW(), $3, NOW(), NOW()
+		)
+	`, p.ID, reviewType, reviewNote)
+
+	if err != nil {
+		return err
+	}
+
+	return tx.Commit(ctx)
+}
+
+func (r *therapistRepositoryImpl) GetAvailability(ctx context.Context, userID string) ([]TherapistAvailabilityWindow, error) {
+	var p struct{ ID string }
+	err := r.db.QueryRow(ctx, "SELECT id FROM therapist_profiles WHERE user_id = $1", userID).Scan(&p.ID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrTherapistNotFound
+		}
+		return nil, err
+	}
+
+	rows, err := r.db.Query(ctx, `
+		SELECT id, therapist_profile_id, day_of_week, start_time::text, end_time::text, is_active, created_at, updated_at
+		FROM therapist_availability_windows
+		WHERE therapist_profile_id = $1 AND is_active = true
+		ORDER BY day_of_week, start_time
+	`, p.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var windows []TherapistAvailabilityWindow
+	for rows.Next() {
+		var w TherapistAvailabilityWindow
+		if err := rows.Scan(&w.ID, &w.TherapistProfileID, &w.DayOfWeek, &w.StartTime, &w.EndTime, &w.IsActive, &w.CreatedAt, &w.UpdatedAt); err != nil {
+			return nil, err
+		}
+		windows = append(windows, w)
+	}
+	return windows, nil
+}
+
+func (r *therapistRepositoryImpl) ReplaceAvailability(ctx context.Context, userID string, windows []AvailabilityWindowDto) error {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	var p struct{ ID string }
+	err = tx.QueryRow(ctx, "SELECT id FROM therapist_profiles WHERE user_id = $1", userID).Scan(&p.ID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrTherapistNotFound
+		}
+		return err
+	}
+
+	_, err = tx.Exec(ctx, "DELETE FROM therapist_availability_windows WHERE therapist_profile_id = $1", p.ID)
+	if err != nil {
+		return err
+	}
+
+	for _, w := range windows {
+		_, err = tx.Exec(ctx, `
+			INSERT INTO therapist_availability_windows (
+				therapist_profile_id, day_of_week, start_time, end_time, is_active, created_at, updated_at
+			) VALUES (
+				$1, $2, $3::time, $4::time, true, NOW(), NOW()
+			)
+		`, p.ID, w.DayOfWeek, w.StartTime, w.EndTime)
+		if err != nil {
+			return err
+		}
+	}
+
+	return tx.Commit(ctx)
 }
 
 func (r *therapistRepositoryImpl) GetByUserID(ctx context.Context, userID string) (*Therapist, error) {

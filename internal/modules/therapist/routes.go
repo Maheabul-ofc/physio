@@ -18,6 +18,9 @@ func RegisterRoutes(r chi.Router, h *TherapistHandler, auth func(http.Handler) h
 		r.Get("/profile", h.GetProfile)
 		r.Put("/profile", h.UpdateProfile)
 		r.Put("/therapy-types", h.UpdateTherapyTypes)
+		r.Get("/availability", h.GetAvailability)
+		r.Put("/availability", h.UpdateAvailability)
+		r.Post("/onboarding/submit", h.SubmitOnboarding)
 	})
 
 	// Compatibility routes under /api/v1/therapists

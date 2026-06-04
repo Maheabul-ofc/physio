@@ -2,6 +2,7 @@ package therapist
 
 import (
 	"context"
+	"time"
 
 	"github.com/elvis902/physio-backend/internal/logger"
 	"github.com/shopspring/decimal"
@@ -12,7 +13,9 @@ type TherapistService interface {
 	GetTherapistBalance(ctx context.Context, therapistID string) (*BalanceResponse, error)
 	GetTherapistProfile(ctx context.Context, userID string) (*TherapistProfile, error)
 	UpdateTherapistProfile(ctx context.Context, userID string, req *UpdateTherapistProfileRequest) (*UpdateTherapistProfileResponse, error)
-	SubmitProfile(ctx context.Context, userID string) error
+	SubmitOnboarding(ctx context.Context, userID string, req *SubmitOnboardingRequest) (*SubmitOnboardingResponse, error)
+	GetAvailability(ctx context.Context, userID string) ([]TherapistAvailabilityWindow, error)
+	UpdateAvailability(ctx context.Context, userID string, req *UpdateAvailabilityRequest) (*UpdateAvailabilityResponse, error)
 	GetTherapist(ctx context.Context, userID string) (*Therapist, error)
 	AdminUpdateTherapistProfile(ctx context.Context, userID string, req *AdminUpdateTherapistRequest) (*Therapist, error)
 	Approve(ctx context.Context, userID string) error
@@ -76,18 +79,60 @@ func (s *therapistService) UpdateTherapistProfile(ctx context.Context, userID st
 }
 
 
-func (s *therapistService) SubmitProfile(ctx context.Context, userID string) error {
-	logger.Info("Submitting therapist profile for review", zap.String("userID", userID))
+func (s *therapistService) SubmitOnboarding(ctx context.Context, userID string, req *SubmitOnboardingRequest) (*SubmitOnboardingResponse, error) {
+	logger.Info("Submitting therapist onboarding", zap.String("userID", userID))
 
 	statusData, err := s.repo.GetOnboardingStatusData(ctx, userID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !statusData.CanSubmitForReview {
-		return ErrInvalidInput
+		return nil, ErrInvalidInput
 	}
 
-	return s.repo.SubmitProfile(ctx, userID)
+	err = s.repo.SubmitProfile(ctx, userID, req.SubmissionNote)
+	if err != nil {
+		return nil, err
+	}
+
+	return &SubmitOnboardingResponse{
+		OnboardingStatus: "pending_review",
+		SubmittedAt:      time.Now().UTC(),
+		Message:          "Your profile has been submitted for admin review.",
+	}, nil
+}
+
+func (s *therapistService) GetAvailability(ctx context.Context, userID string) ([]TherapistAvailabilityWindow, error) {
+	return s.repo.GetAvailability(ctx, userID)
+}
+
+func (s *therapistService) UpdateAvailability(ctx context.Context, userID string, req *UpdateAvailabilityRequest) (*UpdateAvailabilityResponse, error) {
+	logger.Info("Updating therapist availability", zap.String("userID", userID))
+
+	for i, w1 := range req.AvailabilityWindows {
+		for j, w2 := range req.AvailabilityWindows {
+			if i != j && w1.DayOfWeek == w2.DayOfWeek {
+				if w1.StartTime < w2.EndTime && w2.StartTime < w1.EndTime {
+					return nil, ErrInvalidInput
+				}
+			}
+		}
+	}
+
+	err := s.repo.ReplaceAvailability(ctx, userID, req.AvailabilityWindows)
+	if err != nil {
+		return nil, err
+	}
+
+	statusData, err := s.repo.GetOnboardingStatusData(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+
+	return &UpdateAvailabilityResponse{
+		AvailabilityCount: len(req.AvailabilityWindows),
+		NextStep:          statusData.NextStep,
+	}, nil
 }
 
 func (s *therapistService) GetTherapist(ctx context.Context, userID string) (*Therapist, error) {
