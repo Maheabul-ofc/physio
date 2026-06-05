@@ -1,6 +1,0 @@
-CREATE TABLE IF NOT EXISTS therapist_balances (
-    therapist_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-    balance NUMERIC(15, 2) DEFAULT 0.00,
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-);

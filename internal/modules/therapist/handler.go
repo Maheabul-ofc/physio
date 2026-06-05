@@ -308,3 +308,84 @@ func (h *TherapistHandler) UpdateTherapyTypes(w http.ResponseWriter, r *http.Req
 
 	response.OK(w, res, "Therapy types updated successfully")
 }
+
+// ─── Document Handlers ────────────────────────────────────────────────────────
+
+// AddDocument handles POST /api/v1/therapist/documents
+func (h *TherapistHandler) AddDocument(w http.ResponseWriter, r *http.Request) {
+	authUser, err := commonauth.RequireAuthUserFromRequest(r)
+	if err != nil {
+		response.Error(w, apperrors.Unauthorized(""))
+		return
+	}
+
+	var req AddDocumentRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		response.Error(w, apperrors.BadRequest("invalid request body"))
+		return
+	}
+
+	if err := h.validate.Struct(&req); err != nil {
+		response.Error(w, apperrors.ValidationError(err.Error()))
+		return
+	}
+
+	res, err := h.svc.AddDocument(r.Context(), authUser.UserID, &req)
+	if err != nil {
+		response.Error(w, err)
+		return
+	}
+
+	response.Created(w, res, "Document added successfully")
+}
+
+// ListDocuments handles GET /api/v1/therapist/documents
+func (h *TherapistHandler) ListDocuments(w http.ResponseWriter, r *http.Request) {
+	authUser, err := commonauth.RequireAuthUserFromRequest(r)
+	if err != nil {
+		response.Error(w, apperrors.Unauthorized(""))
+		return
+	}
+
+	res, err := h.svc.ListDocuments(r.Context(), authUser.UserID)
+	if err != nil {
+		response.Error(w, err)
+		return
+	}
+
+	response.OK(w, res, "Documents retrieved successfully")
+}
+
+// ReplaceDocument handles PATCH /api/v1/therapist/documents/{document_id}/replace
+func (h *TherapistHandler) ReplaceDocument(w http.ResponseWriter, r *http.Request) {
+	authUser, err := commonauth.RequireAuthUserFromRequest(r)
+	if err != nil {
+		response.Error(w, apperrors.Unauthorized(""))
+		return
+	}
+
+	documentID := chi.URLParam(r, "document_id")
+	if documentID == "" {
+		response.Error(w, apperrors.BadRequest("document_id is required"))
+		return
+	}
+
+	var req ReplaceDocumentRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		response.Error(w, apperrors.BadRequest("invalid request body"))
+		return
+	}
+
+	if err := h.validate.Struct(&req); err != nil {
+		response.Error(w, apperrors.ValidationError(err.Error()))
+		return
+	}
+
+	res, err := h.svc.ReplaceDocument(r.Context(), authUser.UserID, documentID, &req)
+	if err != nil {
+		response.Error(w, err)
+		return
+	}
+
+	response.OK(w, res, "Document replaced successfully")
+}

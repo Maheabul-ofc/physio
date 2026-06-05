@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/elvis902/physio-backend/internal/modules/user"
-	"github.com/elvis902/physio-backend/internal/response"
+	commonauth "github.com/elvis902/physio-backend/internal/common/auth"
+	commonresponse "github.com/elvis902/physio-backend/internal/common/response"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -18,49 +18,57 @@ func NewSupportHandler(svc SupportService) *SupportHandler {
 }
 
 func (h *SupportHandler) Create(w http.ResponseWriter, r *http.Request) {
-	ctxUser := r.Context().Value(user.UserContextKey).(*user.User)
-	
+	authUser, err := commonauth.RequireAuthUserFromRequest(r)
+	if err != nil {
+		commonresponse.Error(w, err)
+		return
+	}
+
 	var req CreateGrievanceRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		response.Error(w, http.StatusBadRequest, "invalid request body")
+		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
 
-	g, err := h.svc.CreateGrievance(r.Context(), ctxUser.ID, req)
+	g, err := h.svc.CreateGrievance(r.Context(), authUser.UserID, req)
 	if err != nil {
-		response.Error(w, http.StatusInternalServerError, err.Error())
+		commonresponse.Error(w, err)
 		return
 	}
 
-	response.Success(w, http.StatusCreated, g, nil)
+	commonresponse.Created(w, g, "Grievance created successfully")
 }
 
 func (h *SupportHandler) List(w http.ResponseWriter, r *http.Request) {
-	ctxUser := r.Context().Value(user.UserContextKey).(*user.User)
+	authUser, err := commonauth.RequireAuthUserFromRequest(r)
+	if err != nil {
+		commonresponse.Error(w, err)
+		return
+	}
 	status := r.URL.Query().Get("status")
 
-	grievances, err := h.svc.GetGrievances(r.Context(), ctxUser.ID, status)
+	grievances, err := h.svc.GetGrievances(r.Context(), authUser.UserID, status)
 	if err != nil {
-		response.Error(w, http.StatusInternalServerError, err.Error())
+		commonresponse.Error(w, err)
 		return
 	}
 
-	response.Success(w, http.StatusOK, grievances, nil)
+	commonresponse.OK(w, grievances, "Grievances retrieved successfully")
 }
 
 func (h *SupportHandler) AdminRespond(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	
+
 	var req AdminRespondRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		response.Error(w, http.StatusBadRequest, "invalid request body")
+		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
 
 	if err := h.svc.RespondToGrievance(r.Context(), id, req); err != nil {
-		response.Error(w, http.StatusInternalServerError, err.Error())
+		commonresponse.Error(w, err)
 		return
 	}
 
-	response.Success(w, http.StatusOK, map[string]string{"message": "responded to grievance"}, nil)
+	commonresponse.OK(w, map[string]string{"message": "responded to grievance"}, "Success")
 }
