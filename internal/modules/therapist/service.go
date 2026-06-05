@@ -20,6 +20,11 @@ type TherapistService interface {
 	Suspend(ctx context.Context, userID string, reason string) error
 	GetOnboardingStatus(ctx context.Context, userID string) (*OnboardingStatusResponseData, error)
 	UpdateTherapyTypes(ctx context.Context, userID string, req *UpdateTherapyTypesRequest) (*UpdateTherapyTypesResponse, error)
+
+	// Document management
+	AddDocument(ctx context.Context, userID string, req *AddDocumentRequest) (*AddDocumentResponse, error)
+	ListDocuments(ctx context.Context, userID string) (*ListDocumentsResponse, error)
+	ReplaceDocument(ctx context.Context, userID, documentID string, req *ReplaceDocumentRequest) (*ReplaceDocumentResponse, error)
 }
 
 type therapistService struct {
@@ -56,7 +61,7 @@ func (s *therapistService) GetTherapistProfile(ctx context.Context, userID strin
 
 func (s *therapistService) UpdateTherapistProfile(ctx context.Context, userID string, req *UpdateTherapistProfileRequest) (*UpdateTherapistProfileResponse, error) {
 	logger.Info("Updating therapist profile", zap.String("userID", userID))
-	
+
 	profile, err := s.repo.UpsertProfile(ctx, userID, req)
 	if err != nil {
 		return nil, err
@@ -74,7 +79,6 @@ func (s *therapistService) UpdateTherapistProfile(ctx context.Context, userID st
 		NextStep:           statusData.NextStep,
 	}, nil
 }
-
 
 func (s *therapistService) SubmitProfile(ctx context.Context, userID string) error {
 	logger.Info("Submitting therapist profile for review", zap.String("userID", userID))
@@ -135,6 +139,142 @@ func (s *therapistService) UpdateTherapyTypes(ctx context.Context, userID string
 	return &UpdateTherapyTypesResponse{
 		TherapyTypeCodes: req.TherapyTypeCodes,
 		NextStep:         statusData.NextStep,
+	}, nil
+}
+
+// ─── Document Management ──────────────────────────────────────────────────────
+
+// AddDocument validates inputs and persists a new therapist document.
+func (s *therapistService) AddDocument(ctx context.Context, userID string, req *AddDocumentRequest) (*AddDocumentResponse, error) {
+	logger.Info("Adding therapist document", zap.String("userID", userID), zap.String("documentType", req.DocumentType))
+
+	// Validate document type
+	if !AllowedDocumentTypes[req.DocumentType] {
+		return nil, ErrInvalidDocumentType
+	}
+
+	// Validate that the uploaded file exists and belongs to the therapist
+	owned, err := s.repo.ValidateUploadedFileOwnership(ctx, req.UploadedFileID, userID)
+	if err != nil {
+		return nil, err
+	}
+	if !owned {
+		return nil, ErrFileNotOwned
+	}
+
+	// Get the therapist profile ID
+	profile, err := s.repo.GetProfileByUserID(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+
+	doc, err := s.repo.AddDocument(ctx, profile.ID, req)
+	if err != nil {
+		return nil, err
+	}
+
+	return &AddDocumentResponse{
+		DocumentID:   doc.ID,
+		DocumentType: doc.DocumentType,
+		Status:       doc.Status,
+	}, nil
+}
+
+// ListDocuments returns all active documents with required document status map.
+func (s *therapistService) ListDocuments(ctx context.Context, userID string) (*ListDocumentsResponse, error) {
+	logger.Info("Listing therapist documents", zap.String("userID", userID))
+
+	profile, err := s.repo.GetProfileByUserID(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+
+	docs, err := s.repo.ListDocuments(ctx, profile.ID)
+	if err != nil {
+		return nil, err
+	}
+
+	// Build required_documents_status map
+	requiredTypes := []string{
+		"government_id",
+		"qualification_certificate",
+		"professional_registration_certificate",
+		"profile_photo",
+	}
+	uploadedTypes := make(map[string]bool)
+	for _, d := range docs {
+		uploadedTypes[d.DocumentType] = true
+	}
+
+	requiredStatus := make(map[string]bool, len(requiredTypes))
+	for _, rt := range requiredTypes {
+		requiredStatus[rt] = uploadedTypes[rt]
+	}
+
+	// Map domain docs to DTOs
+	items := make([]DocumentItem, 0, len(docs))
+	for _, d := range docs {
+		items = append(items, DocumentItem{
+			ID:           d.ID,
+			DocumentType: d.DocumentType,
+			FileID:       d.UploadedFileID,
+			Status:       d.Status,
+			UploadedAt:   d.UploadedAt,
+		})
+	}
+
+	return &ListDocumentsResponse{
+		Documents:               items,
+		RequiredDocumentsStatus: requiredStatus,
+	}, nil
+}
+
+// ReplaceDocument replaces an existing document and handles re-review logic for approved therapists.
+func (s *therapistService) ReplaceDocument(ctx context.Context, userID, documentID string, req *ReplaceDocumentRequest) (*ReplaceDocumentResponse, error) {
+	logger.Info("Replacing therapist document", zap.String("userID", userID), zap.String("documentID", documentID))
+
+	// Validate the new uploaded file is owned by this therapist
+	owned, err := s.repo.ValidateUploadedFileOwnership(ctx, req.NewUploadedFileID, userID)
+	if err != nil {
+		return nil, err
+	}
+	if !owned {
+		return nil, ErrFileNotOwned
+	}
+
+	// Fetch existing document to confirm ownership (via therapist_profile_id)
+	oldDoc, err := s.repo.GetDocumentByID(ctx, documentID)
+	if err != nil {
+		return nil, err
+	}
+
+	// Confirm document belongs to this therapist's profile
+	profile, err := s.repo.GetProfileByUserID(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if oldDoc.TherapistProfileID != profile.ID {
+		return nil, ErrForbidden
+	}
+
+	// Replace the document
+	newDoc, err := s.repo.ReplaceDocument(ctx, documentID, req.NewUploadedFileID, profile.ID)
+	if err != nil {
+		return nil, err
+	}
+
+	// If therapist is approved and document type is critical → trigger pending re-review
+	if profile.OnboardingStatus == OnboardingStatusApproved && CriticalDocumentTypes[oldDoc.DocumentType] {
+		pendingStatus := "pending_re_review"
+		if _, err := s.repo.AdminUpdate(ctx, userID, &AdminUpdateTherapistRequest{Status: &pendingStatus}); err != nil {
+			logger.Error("Failed to set pending_re_review status after critical document replace", zap.Error(err))
+		}
+	}
+
+	return &ReplaceDocumentResponse{
+		DocumentID:   newDoc.ID,
+		DocumentType: newDoc.DocumentType,
+		Status:       newDoc.Status,
 	}, nil
 }
 

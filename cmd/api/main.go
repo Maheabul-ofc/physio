@@ -1,26 +1,18 @@
 package main
 
 import (
-	"context"
 	"log"
 	"strings"
-	"time"
 
 	"github.com/elvis902/physio-backend/internal/app"
 	"github.com/elvis902/physio-backend/internal/config"
 	"github.com/elvis902/physio-backend/internal/db"
 	"github.com/elvis902/physio-backend/internal/logger"
 	auth "github.com/elvis902/physio-backend/internal/modules/auth"
-	booking "github.com/elvis902/physio-backend/internal/modules/booking"
 	fileupload "github.com/elvis902/physio-backend/internal/modules/filemedia"
 	health "github.com/elvis902/physio-backend/internal/modules/health"
-	matching "github.com/elvis902/physio-backend/internal/modules/matching"
-	patient "github.com/elvis902/physio-backend/internal/modules/patient"
-	session "github.com/elvis902/physio-backend/internal/modules/session"
 	support "github.com/elvis902/physio-backend/internal/modules/support"
 	therapist "github.com/elvis902/physio-backend/internal/modules/therapist"
-	treatment "github.com/elvis902/physio-backend/internal/modules/treatment"
-	user "github.com/elvis902/physio-backend/internal/modules/user"
 )
 
 func main() {
@@ -45,18 +37,10 @@ func main() {
 	// Initialize Auth infrastructure
 	tokenManager := auth.NewTokenManager(cfg.Auth.JWTSecret, cfg.Auth.AccessTokenTTLMinutes)
 
-	// Initialize Modular Repositories
+	// Initialize Repositories
 	modularAuthRepo := auth.NewRepository(pool)
-	modularUserRepo := user.NewUserRepository(pool)
-	modularPatientRepo := patient.NewPatientRepository(pool)
-	modularAddressRepo := patient.NewAddressRepository(pool)
 	modularTherapistRepo := therapist.NewTherapistRepository(pool)
-	modularBookingRepo := booking.NewBookingRepository(pool)
-	modularMatchingRepo := matching.NewMatchingRepository(pool)
-	modularTreatmentRepo := treatment.NewTreatmentRepository(pool)
-	modularSessionRepo := session.NewSessionRepository(pool)
 	modularSupportRepo := support.NewSupportRepository(pool)
-	modularFileUploadRepo := fileupload.NewDocumentRepository(pool)
 
 	// Initialize OTP Provider (use mock in development, MSG91 in production)
 	var otpProvider auth.OTPProvider
@@ -69,7 +53,7 @@ func main() {
 	// Initialize Rate Limiter (noop for now — swap with Redis-backed when ready)
 	rateLimiter := auth.NewNoopRateLimiter()
 
-	// Initialize general S3/Local Client Wrapper for CMGC unified upload
+	// Initialize general S3/Local Client Wrapper for unified upload
 	var storageClient fileupload.S3Client
 	if cfg.Storage.StorageProvider == "S3" {
 		var s3err error
@@ -95,7 +79,7 @@ func main() {
 	})
 	fileUploadHandler := fileupload.NewHandler(fileUploadService)
 
-	// Initialize Modular Services
+	// Initialize Services
 	modularAuthService := auth.NewService(
 		modularAuthRepo,
 		otpProvider,
@@ -105,52 +89,26 @@ func main() {
 		cfg.MSG91.OTPTemplateID,
 		cfg.Auth.RefreshTokenTTL(),
 	)
-	modularUserService := user.NewUserService(modularUserRepo)
-	modularPatientService := patient.NewPatientService(modularPatientRepo, modularAddressRepo)
 	modularTherapistService := therapist.NewTherapistService(modularTherapistRepo)
-	modularBookingService := booking.NewBookingService(pool, modularBookingRepo, modularAddressRepo)
-	modularMatchingService := matching.NewMatchingService(pool, modularMatchingRepo, modularBookingRepo, modularTreatmentRepo, modularSessionRepo)
-	modularSessionService := session.NewSessionService(modularSessionRepo)
-	modularTreatmentService := treatment.NewTreatmentService(modularTreatmentRepo, modularSessionRepo, modularUserRepo)
 	modularSupportService := support.NewSupportService(modularSupportRepo)
-	modularFileUploadService := fileupload.NewDocumentService(modularFileUploadRepo, modularTherapistRepo)
 
-	// Initialize Modular Handlers
+	// Initialize Handlers
 	healthHandler := health.NewHealthHandler(pool)
 	modularAuthHandler := auth.NewHandler(modularAuthService)
-	modularUserHandler := user.NewUserHandler(modularUserService)
-	modularPatientHandler := patient.NewPatientHandler(modularPatientService)
 	modularTherapistHandler := therapist.NewTherapistHandler(modularTherapistService)
-	modularBookingHandler := booking.NewBookingHandler(modularBookingService)
-	modularTreatmentHandler := treatment.NewTreatmentHandler(modularTreatmentService)
-	modularSessionHandler := session.NewSessionHandler(modularSessionService)
 	modularSupportHandler := support.NewSupportHandler(modularSupportService)
-	modularFileUploadHandler := fileupload.NewDocumentHandler(modularFileUploadService)
 
 	// Initialize Router
 	r := app.NewRouter(&app.Dependencies{
-		HealthHandler:           healthHandler,
-		ModularAuthHandler:      modularAuthHandler,
-		ModularUserHandler:      modularUserHandler,
-		ModularPatientHandler:   modularPatientHandler,
-		ModularTherapistHandler: modularTherapistHandler,
-		ModularBookingHandler:   modularBookingHandler,
-		ModularTreatmentHandler: modularTreatmentHandler,
-		ModularSessionHandler:   modularSessionHandler,
-		ModularSupportHandler:   modularSupportHandler,
-		FileUploadHandler:       modularFileUploadHandler,
+		HealthHandler:            healthHandler,
+		ModularAuthHandler:       modularAuthHandler,
+		ModularTherapistHandler:  modularTherapistHandler,
+		ModularSupportHandler:    modularSupportHandler,
 		GeneralFileUploadHandler: fileUploadHandler,
-		UserRepo:                 modularUserRepo,
-		TokenManager:            tokenManager,
-		AllowedOrigins:          strings.Join(cfg.HTTP.AllowedOrigins, ","),
+		TokenManager:             tokenManager,
+		AllowedOrigins:           strings.Join(cfg.HTTP.AllowedOrigins, ","),
+		LocalStorageDir:          cfg.Storage.LocalStorageDir,
 	})
-
-	// Start matching worker in background goroutine
-	workerCtx, workerCancel := context.WithCancel(context.Background())
-	defer workerCancel()
-
-	modularMatchingWorker := matching.NewMatchingWorker(modularMatchingService, 10*time.Second)
-	go modularMatchingWorker.Run(workerCtx)
 
 	// Start HTTP server with graceful shutdown
 	srv := app.New(":"+cfg.HTTP.Port, r)
