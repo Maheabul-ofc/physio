@@ -1,3 +1,6 @@
+-- +goose Up
+-- +goose StatementBegin
+
 -- 000021_create_uploaded_files_and_attachments.up.sql
 -- Creates the uploaded_files and file_attachments foundation tables per the
 -- system foundation schema design. Also adds uploaded_file_id to therapist_documents.
@@ -50,17 +53,15 @@ CREATE INDEX IF NOT EXISTS idx_file_attachments_subject  ON file_attachments(sub
 CREATE INDEX IF NOT EXISTS idx_file_attachments_file_id  ON file_attachments(file_id);
 CREATE INDEX IF NOT EXISTS idx_file_attachments_type     ON file_attachments(attachment_type);
 
--- ─── therapist_documents: add uploaded_file_id column ─────────────────────────
--- Link therapist_documents to the new uploaded_files table.
--- Nullable initially to not break existing rows.
 
-ALTER TABLE therapist_documents
-    ADD COLUMN IF NOT EXISTS uploaded_file_id UUID REFERENCES uploaded_files(id),
-    ADD COLUMN IF NOT EXISTS document_number   VARCHAR(100),
-    ADD COLUMN IF NOT EXISTS issuing_authority VARCHAR(200),
-    ADD COLUMN IF NOT EXISTS issued_date       DATE,
-    ADD COLUMN IF NOT EXISTS expiry_date       DATE;
 
--- Set status column default to 'submitted' if not already set
-ALTER TABLE therapist_documents
-    ALTER COLUMN verification_status SET DEFAULT 'submitted';
+-- +goose StatementEnd
+
+-- +goose Down
+-- +goose StatementBegin
+
+-- Drop tables in reverse dependency order
+DROP TABLE IF EXISTS file_attachments;
+DROP TABLE IF EXISTS uploaded_files;
+
+-- +goose StatementEnd
