@@ -36,7 +36,7 @@ CREATE TABLE users (
     ),
 
     CONSTRAINT chk_users_phone_country_code CHECK (
-        phone_country_code ~ '^\\+[1-9][0-9]{0,6}$'
+        phone_country_code ~ '^\+[1-9][0-9]{0,6}$'
     ),
 
     CONSTRAINT chk_users_phone_number CHECK (
@@ -44,7 +44,7 @@ CREATE TABLE users (
     ),
 
     CONSTRAINT chk_users_phone_e164 CHECK (
-        phone_e164 ~ '^\\+[1-9][0-9]{7,23}$'
+        phone_e164 ~ '^\+[1-9][0-9]{7,23}$'
     )
 );
 

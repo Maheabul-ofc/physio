@@ -1,6 +1,8 @@
 package app
 
 import (
+	"net/http"
+
 	commonmiddleware "github.com/elvis902/physio-backend/internal/common/middleware"
 	auth "github.com/elvis902/physio-backend/internal/modules/auth"
 	booking "github.com/elvis902/physio-backend/internal/modules/booking"
@@ -54,25 +56,31 @@ func RegisterRoutes(r *chi.Mux, deps *Dependencies) {
 	// Version 1 API group
 	r.Route("/v1", func(r chi.Router) {
 		authMiddleware := auth.AuthMiddleware(deps.TokenManager)
+		userMiddleware := user.InjectUser(deps.UserRepo)
+
+		// Combined authentication and DB user context injection middleware
+		combinedAuthMiddleware := func(next http.Handler) http.Handler {
+			return authMiddleware(userMiddleware(next))
+		}
 
 		// Auth module routes
 		auth.RegisterRoutes(r, deps.ModularAuthHandler, authMiddleware)
 
 		// Modular Module Routes
-		user.RegisterRoutes(r, deps.ModularUserHandler, authMiddleware)
-		patient.RegisterRoutes(r, deps.ModularPatientHandler, authMiddleware)
-		therapist.RegisterRoutes(r, deps.ModularTherapistHandler, authMiddleware)
-		booking.RegisterRoutes(r, deps.ModularBookingHandler, authMiddleware)
-		treatment.RegisterRoutes(r, deps.ModularTreatmentHandler, authMiddleware)
-		session.RegisterRoutes(r, deps.ModularSessionHandler, authMiddleware)
-		support.RegisterRoutes(r, deps.ModularSupportHandler, authMiddleware)
+		user.RegisterRoutes(r, deps.ModularUserHandler, combinedAuthMiddleware)
+		patient.RegisterRoutes(r, deps.ModularPatientHandler, combinedAuthMiddleware)
+		therapist.RegisterRoutes(r, deps.ModularTherapistHandler, combinedAuthMiddleware)
+		booking.RegisterRoutes(r, deps.ModularBookingHandler, combinedAuthMiddleware)
+		treatment.RegisterRoutes(r, deps.ModularTreatmentHandler, combinedAuthMiddleware)
+		session.RegisterRoutes(r, deps.ModularSessionHandler, combinedAuthMiddleware)
+		support.RegisterRoutes(r, deps.ModularSupportHandler, combinedAuthMiddleware)
 
 		// Unified and specialized document file upload module routes
 		fileupload.RegisterRoutes(
 			r,
 			deps.GeneralFileUploadHandler,
 			deps.FileUploadHandler,
-			authMiddleware,
+			combinedAuthMiddleware,
 			deps.LocalStorageDir,
 		)
 	})

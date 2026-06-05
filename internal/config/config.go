@@ -114,6 +114,17 @@ func LoadConfig() (*Config, error) {
 			S3Bucket:          os.Getenv("AWS_S3_BUCKET"),
 			S3AccessKeyID:     os.Getenv("AWS_ACCESS_KEY_ID"),
 			S3SecretAccessKey: os.Getenv("AWS_SECRET_ACCESS_KEY"),
+
+			AWSBucketName:        getEnv("AWS_BUCKET_NAME", ""),
+			AWSRegion:            getEnv("AWS_REGION", "ap-south-1"),
+			AWSAccessKeyID:       getEnv("AWS_ACCESS_KEY_ID", ""),
+			AWSSecretAccessKey:   getEnv("AWS_SECRET_ACCESS_KEY", ""),
+			StorageProvider:      getEnv("STORAGE_PROVIDER", "LOCAL"),
+			LocalStorageDir:      getEnv("LOCAL_STORAGE_PATH", "./uploads"),
+			LocalStorageURL:      getEnv("LOCAL_STORAGE_URL", "http://localhost:8080"),
+			PresignExpiryMinutes: getEnvAsInt("PRESIGN_EXPIRY_MINUTES", 15),
+			RetentionDays:        getEnvAsInt("RETENTION_DAYS", 30),
+			Environment:          getEnv("APP_ENV", "development"),
 		},
 	}
 
