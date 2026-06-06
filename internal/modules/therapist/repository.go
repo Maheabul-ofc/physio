@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -20,10 +21,15 @@ type TherapistRepository interface {
 	GetAvailability(ctx context.Context, userID string) ([]TherapistAvailabilityWindow, error)
 	ReplaceAvailability(ctx context.Context, userID string, windows []AvailabilityWindowDto) error
 	GetByUserID(ctx context.Context, userID string) (*Therapist, error)
-	Approve(ctx context.Context, userID string) error
-	Reject(ctx context.Context, userID string, reason *string) error
-	Suspend(ctx context.Context, userID string, reason *string) error
-	AdminUpdate(ctx context.Context, userID string, req *AdminUpdateTherapistRequest) (*Therapist, error)
+	AdminListTherapists(ctx context.Context, filters *AdminListTherapistsFilters) ([]AdminTherapistListItem, int, error)
+	AdminGetTherapistByProfileID(ctx context.Context, profileID string) (*AdminTherapistDetailResponse, error)
+	AdminApproveByProfileID(ctx context.Context, profileID string, adminUserID string, reviewNote string) (*AdminApproveTherapistResponse, error)
+	AdminRejectByProfileID(ctx context.Context, profileID string, adminUserID string, reason string) (*AdminRejectTherapistResponse, error)
+	AdminRequestResubmissionByProfileID(ctx context.Context, profileID string, adminUserID string, reason string) (*AdminRequestResubmissionResponse, error)
+	AdminUpdateOperationalStatus(ctx context.Context, profileID string, newStatus string, reason string, adminUserID string, isSuperAdmin bool) (*AdminUpdateOperationalStatusResponse, error)
+	AdminGetTherapistReviewHistory(ctx context.Context, profileID string) ([]AdminTherapistReviewDto, error)
+	AdminGetTherapistStatusHistory(ctx context.Context, profileID string) ([]AdminTherapistStatusHistoryDto, error)
+
 	GetOnboardingStatusData(ctx context.Context, userID string) (*OnboardingStatusResponseData, error)
 	UpdateTherapyTypes(ctx context.Context, userID string, codes []string) error
 }
@@ -377,60 +383,613 @@ func (r *therapistRepositoryImpl) GetByUserID(ctx context.Context, userID string
 	return &t, nil
 }
 
-func (r *therapistRepositoryImpl) Approve(ctx context.Context, userID string) error {
-	_, err := r.db.Exec(ctx, `
-		UPDATE therapist_profiles 
-		SET 
-			operational_status = CASE 
-				WHEN onboarding_status = 'pending_re_review' THEN 'active'
-				ELSE operational_status
-			END,
-			onboarding_status = 'approved', 
-			approved_at = NOW(),
-			updated_at = NOW() 
-		WHERE user_id = $1
-	`, userID)
-	return err
-}
+func (r *therapistRepositoryImpl) AdminListTherapists(ctx context.Context, filters *AdminListTherapistsFilters) ([]AdminTherapistListItem, int, error) {
+	offset := (filters.Page - 1) * filters.PageSize
 
-func (r *therapistRepositoryImpl) Reject(ctx context.Context, userID string, reason *string) error {
-	_, err := r.db.Exec(ctx, `
-		UPDATE therapist_profiles 
-		SET onboarding_status = 'rejected', rejection_reason = $2, rejected_at = NOW(), updated_at = NOW() 
-		WHERE user_id = $1
-	`, userID, reason)
-	return err
-}
-
-func (r *therapistRepositoryImpl) Suspend(ctx context.Context, userID string, reason *string) error {
-	_, err := r.db.Exec(ctx, `
-		UPDATE therapist_profiles 
-		SET operational_status = 'suspended', updated_at = NOW() 
-		WHERE user_id = $1
-	`, userID)
-	return err
-}
-
-func (r *therapistRepositoryImpl) AdminUpdate(ctx context.Context, userID string, req *AdminUpdateTherapistRequest) (*Therapist, error) {
-	var dbStatus *string
-	if req.Status != nil {
-		s := strings.ToLower(*req.Status)
-		dbStatus = &s
-	}
-	query := `
-		UPDATE therapist_profiles
-		SET
-			onboarding_status = COALESCE($2, onboarding_status),
-			is_profile_complete = COALESCE($3, is_profile_complete),
-			updated_at          = NOW()
-		WHERE user_id = $1
+	// Build dynamic WHERE clause
+	baseQuery := `
+		FROM therapist_profiles tp
+		JOIN users u ON u.id = tp.user_id
+		LEFT JOIN (
+			SELECT DISTINCT ON (therapist_profile_id) therapist_profile_id, submitted_at
+			FROM therapist_onboarding_reviews
+			ORDER BY therapist_profile_id, submitted_at DESC
+		) latest_review ON latest_review.therapist_profile_id = tp.id
+		WHERE 1=1
 	`
-	_, err := r.db.Exec(ctx, query, userID, dbStatus, req.IsVerified)
+	var args []interface{}
+	argID := 1
+
+	if filters.OnboardingStatus != nil && *filters.OnboardingStatus != "" {
+		baseQuery += fmt.Sprintf(" AND tp.onboarding_status = $%d", argID)
+		args = append(args, *filters.OnboardingStatus)
+		argID++
+	}
+	if filters.OperationalStatus != nil && *filters.OperationalStatus != "" {
+		baseQuery += fmt.Sprintf(" AND tp.operational_status = $%d", argID)
+		args = append(args, *filters.OperationalStatus)
+		argID++
+	}
+	if filters.TherapyTypeCode != nil && *filters.TherapyTypeCode != "" {
+		baseQuery += fmt.Sprintf(" AND EXISTS (SELECT 1 FROM therapist_therapy_types ttt WHERE ttt.therapist_profile_id = tp.id AND ttt.therapy_type_code = $%d AND ttt.is_active = true)", argID)
+		args = append(args, *filters.TherapyTypeCode)
+		argID++
+	}
+	if filters.Search != nil && *filters.Search != "" {
+		searchPattern := "%" + strings.ToLower(*filters.Search) + "%"
+		baseQuery += fmt.Sprintf(" AND (LOWER(tp.full_name) LIKE $%d OR u.phone_e164 LIKE $%d)", argID, argID)
+		args = append(args, searchPattern)
+		argID++
+	}
+
+	var total int
+	err := r.db.QueryRow(ctx, `SELECT COUNT(*) `+baseQuery, args...).Scan(&total)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	if total == 0 {
+		return []AdminTherapistListItem{}, 0, nil
+	}
+
+	query := `
+		SELECT 
+			tp.id, tp.full_name, u.phone_e164,
+			tp.qualification, tp.years_of_experience,
+			tp.onboarding_status, tp.operational_status,
+			latest_review.submitted_at
+	` + baseQuery + `
+		ORDER BY tp.created_at DESC
+		LIMIT ` + fmt.Sprintf("$%d", argID) + ` OFFSET ` + fmt.Sprintf("$%d", argID+1)
+
+	args = append(args, filters.PageSize, offset)
+
+	rows, err := r.db.Query(ctx, query, args...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	var items []AdminTherapistListItem
+	for rows.Next() {
+		var item AdminTherapistListItem
+		if err := rows.Scan(
+			&item.TherapistProfileID, &item.FullName, &item.PhoneE164,
+			&item.Qualification, &item.YearsOfExperience,
+			&item.OnboardingStatus, &item.OperationalStatus,
+			&item.SubmittedAt,
+		); err != nil {
+			return nil, 0, err
+		}
+		items = append(items, item)
+	}
+	if items == nil {
+		items = []AdminTherapistListItem{}
+	}
+
+	return items, total, nil
+}
+
+func (r *therapistRepositoryImpl) AdminGetTherapistByProfileID(ctx context.Context, profileID string) (*AdminTherapistDetailResponse, error) {
+	var p TherapistProfile
+	var onboardingStatus, operationalStatus string
+	var phoneE164 string
+
+	err := r.db.QueryRow(ctx, `
+		SELECT 
+			tp.id, tp.user_id, tp.full_name, tp.gender, tp.date_of_birth, tp.email, 
+			tp.profile_photo_file_id, tp.qualification, tp.years_of_experience, 
+			tp.registration_number, tp.bio, COALESCE(tp.languages_known, '[]'::jsonb), 
+			tp.current_address_line1, tp.current_address_line2, tp.city, tp.state, tp.pincode, 
+			tp.base_location_address, tp.base_latitude, tp.base_longitude, 
+			tp.preferred_service_radius_km, tp.onboarding_status, tp.operational_status, 
+			tp.is_profile_complete, tp.approved_at, tp.approved_by_user_id, 
+			tp.rejected_at, tp.rejection_reason, tp.created_at, tp.updated_at,
+			u.phone_e164
+		FROM therapist_profiles tp
+		JOIN users u ON u.id = tp.user_id
+		WHERE tp.id = $1
+	`, profileID).Scan(
+		&p.ID, &p.UserID, &p.FullName, &p.Gender, &p.DateOfBirth, &p.Email,
+		&p.ProfilePhotoFileID, &p.Qualification, &p.YearsOfExperience,
+		&p.RegistrationNumber, &p.Bio, &p.LanguagesKnown,
+		&p.CurrentAddressLine1, &p.CurrentAddressLine2, &p.City, &p.State, &p.Pincode,
+		&p.BaseLocationAddress, &p.BaseLatitude, &p.BaseLongitude,
+		&p.PreferredServiceRadiusKM, &onboardingStatus, &operationalStatus,
+		&p.IsProfileComplete, &p.ApprovedAt, &p.ApprovedByUserID,
+		&p.RejectedAt, &p.RejectionReason, &p.CreatedAt, &p.UpdatedAt,
+		&phoneE164,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrTherapistNotFound
+		}
+		return nil, err
+	}
+	p.OnboardingStatus = OnboardingStatus(onboardingStatus)
+	p.OperationalStatus = OperationalStatus(operationalStatus)
+
+	// Fetch therapy types
+	typeRows, err := r.db.Query(ctx, "SELECT therapy_type_code FROM therapist_therapy_types WHERE therapist_profile_id = $1 AND is_active = true", p.ID)
+	if err == nil {
+		defer typeRows.Close()
+		p.TherapyTypes = []string{}
+		for typeRows.Next() {
+			var code string
+			if typeRows.Scan(&code) == nil {
+				p.TherapyTypes = append(p.TherapyTypes, code)
+			}
+		}
+	}
+
+	// Fetch documents
+	docRows, err := r.db.Query(ctx, `
+		SELECT id, document_type, uploaded_file_id, document_number, status, uploaded_at
+		FROM therapist_documents
+		WHERE therapist_profile_id = $1
+		ORDER BY uploaded_at DESC
+	`, p.ID)
+	var documents []AdminTherapistDetailDocument
+	if err == nil {
+		defer docRows.Close()
+		for docRows.Next() {
+			var doc AdminTherapistDetailDocument
+			if scanErr := docRows.Scan(&doc.ID, &doc.DocumentType, &doc.FileID, &doc.DocumentNumber, &doc.Status, &doc.UploadedAt); scanErr == nil {
+				documents = append(documents, doc)
+			}
+		}
+	}
+	if documents == nil {
+		documents = []AdminTherapistDetailDocument{}
+	}
+
+	// Fetch availability windows
+	winRows, err := r.db.Query(ctx, `
+		SELECT id, therapist_profile_id, day_of_week, start_time::text, end_time::text, is_active, created_at, updated_at
+		FROM therapist_availability_windows
+		WHERE therapist_profile_id = $1 AND is_active = true
+		ORDER BY day_of_week, start_time
+	`, p.ID)
+	var windows []TherapistAvailabilityWindow
+	if err == nil {
+		defer winRows.Close()
+		for winRows.Next() {
+			var w TherapistAvailabilityWindow
+			if scanErr := winRows.Scan(&w.ID, &w.TherapistProfileID, &w.DayOfWeek, &w.StartTime, &w.EndTime, &w.IsActive, &w.CreatedAt, &w.UpdatedAt); scanErr == nil {
+				windows = append(windows, w)
+			}
+		}
+	}
+	if windows == nil {
+		windows = []TherapistAvailabilityWindow{}
+	}
+
+	// Fetch review history
+	reviews, _ := r.AdminGetTherapistReviewHistory(ctx, p.ID)
+	if reviews == nil {
+		reviews = []AdminTherapistReviewDto{}
+	}
+
+	// Fetch status history
+	statusHistory, _ := r.AdminGetTherapistStatusHistory(ctx, p.ID)
+	if statusHistory == nil {
+		statusHistory = []AdminTherapistStatusHistoryDto{}
+	}
+
+	return &AdminTherapistDetailResponse{
+		Profile:             &p,
+		PhoneE164:           phoneE164,
+		Documents:           documents,
+		AvailabilityWindows: windows,
+		ReviewHistory:       reviews,
+		StatusHistory:       statusHistory,
+	}, nil
+}
+
+func (r *therapistRepositoryImpl) AdminApproveByProfileID(ctx context.Context, profileID string, adminUserID string, reviewNote string) (*AdminApproveTherapistResponse, error) {
+	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return r.GetByUserID(ctx, userID)
+	defer tx.Rollback(ctx)
+
+	var p struct {
+		OnboardingStatus  string
+		OperationalStatus string
+		UserID            string
+	}
+	err = tx.QueryRow(ctx, `
+		SELECT onboarding_status, operational_status, user_id 
+		FROM therapist_profiles 
+		WHERE id = $1 FOR UPDATE
+	`, profileID).Scan(&p.OnboardingStatus, &p.OperationalStatus, &p.UserID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrTherapistNotFound
+		}
+		return nil, err
+	}
+
+	if p.OnboardingStatus == string(OnboardingStatusApproved) {
+		return nil, errors.New("therapist is already approved")
+	}
+
+	newOperationalStatus := p.OperationalStatus
+	if p.OperationalStatus != string(OperationalStatusSuspended) {
+		newOperationalStatus = string(OperationalStatusActive)
+	}
+
+	var approvedAt time.Time
+	err = tx.QueryRow(ctx, `
+		UPDATE therapist_profiles 
+		SET 
+			operational_status = $1,
+			onboarding_status = 'approved', 
+			approved_at = NOW(),
+			approved_by_user_id = $2,
+			rejection_reason = NULL,
+			updated_at = NOW() 
+		WHERE id = $3
+		RETURNING approved_at
+	`, newOperationalStatus, adminUserID, profileID).Scan(&approvedAt)
+	if err != nil {
+		return nil, err
+	}
+
+	// Store review_note when updating the review row
+	var notePtr *string
+	if reviewNote != "" {
+		notePtr = &reviewNote
+	}
+	_, err = tx.Exec(ctx, `
+		UPDATE therapist_onboarding_reviews
+		SET status = 'approved', reviewed_by_user_id = $1, reviewed_at = NOW(), review_note = $2, updated_at = NOW()
+		WHERE therapist_profile_id = $3 AND status = 'pending'
+	`, adminUserID, notePtr, profileID)
+	if err != nil {
+		return nil, err
+	}
+
+	if newOperationalStatus != p.OperationalStatus {
+		_, err = tx.Exec(ctx, `
+			INSERT INTO therapist_status_history (
+				therapist_profile_id, old_status, new_status, reason, changed_by_user_id, change_source, created_at
+			) VALUES (
+				$1, $2, $3, 'Approved onboarding', $4, 'admin', NOW()
+			)
+		`, profileID, p.OperationalStatus, newOperationalStatus, adminUserID)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	_, err = tx.Exec(ctx, `
+		INSERT INTO audit_logs (
+			actor_user_id, actor_role_code, action_code, action_summary, 
+			subject_type, subject_id, reason, created_at
+		) VALUES (
+			$1, 'admin', 'therapist.approve', 'Admin approved therapist onboarding', 
+			'therapist_profile', $2, 'Onboarding review completed', NOW()
+		)
+	`, adminUserID, profileID)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+
+	return &AdminApproveTherapistResponse{
+		TherapistProfileID: profileID,
+		OnboardingStatus:   string(OnboardingStatusApproved),
+		OperationalStatus:  newOperationalStatus,
+		ApprovedAt:         approvedAt,
+	}, nil
 }
+
+func (r *therapistRepositoryImpl) AdminRejectByProfileID(ctx context.Context, profileID string, adminUserID string, reason string) (*AdminRejectTherapistResponse, error) {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+
+	var p struct {
+		OnboardingStatus string
+	}
+	err = tx.QueryRow(ctx, `
+		SELECT onboarding_status 
+		FROM therapist_profiles 
+		WHERE id = $1 FOR UPDATE
+	`, profileID).Scan(&p.OnboardingStatus)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrTherapistNotFound
+		}
+		return nil, err
+	}
+
+	if p.OnboardingStatus == string(OnboardingStatusRejected) {
+		return nil, errors.New("therapist is already rejected")
+	}
+
+	var rejectedAt time.Time
+	err = tx.QueryRow(ctx, `
+		UPDATE therapist_profiles 
+		SET 
+			onboarding_status = 'rejected', 
+			rejected_at = NOW(),
+			rejection_reason = $1,
+			updated_at = NOW() 
+		WHERE id = $2
+		RETURNING rejected_at
+	`, reason, profileID).Scan(&rejectedAt)
+	if err != nil {
+		return nil, err
+	}
+
+	_, err = tx.Exec(ctx, `
+		UPDATE therapist_onboarding_reviews
+		SET status = 'rejected', rejection_reason = $1, reviewed_by_user_id = $2, reviewed_at = NOW(), updated_at = NOW()
+		WHERE therapist_profile_id = $3 AND status = 'pending'
+	`, reason, adminUserID, profileID)
+	if err != nil {
+		return nil, err
+	}
+
+	_, err = tx.Exec(ctx, `
+		INSERT INTO audit_logs (
+			actor_user_id, actor_role_code, action_code, action_summary, 
+			subject_type, subject_id, reason, created_at
+		) VALUES (
+			$1, 'admin', 'therapist.reject', 'Admin rejected therapist onboarding', 
+			'therapist_profile', $2, $3, NOW()
+		)
+	`, adminUserID, profileID, reason)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+
+	return &AdminRejectTherapistResponse{
+		TherapistProfileID: profileID,
+		OnboardingStatus:   string(OnboardingStatusRejected),
+		RejectedAt:         rejectedAt,
+	}, nil
+}
+
+func (r *therapistRepositoryImpl) AdminRequestResubmissionByProfileID(ctx context.Context, profileID string, adminUserID string, reason string) (*AdminRequestResubmissionResponse, error) {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+
+	var p struct {
+		OnboardingStatus string
+	}
+	err = tx.QueryRow(ctx, `
+		SELECT onboarding_status 
+		FROM therapist_profiles 
+		WHERE id = $1 FOR UPDATE
+	`, profileID).Scan(&p.OnboardingStatus)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrTherapistNotFound
+		}
+		return nil, err
+	}
+
+	if p.OnboardingStatus != string(OnboardingStatusPendingReview) && p.OnboardingStatus != string(OnboardingStatusPendingReReview) {
+		return nil, errors.New("therapist must be pending review to request resubmission")
+	}
+
+	_, err = tx.Exec(ctx, `
+		UPDATE therapist_profiles 
+		SET 
+			onboarding_status = 'profile_incomplete', 
+			rejection_reason = $1,
+			updated_at = NOW() 
+		WHERE id = $2
+	`, reason, profileID)
+	if err != nil {
+		return nil, err
+	}
+
+	_, err = tx.Exec(ctx, `
+		UPDATE therapist_onboarding_reviews
+		SET status = 'resubmission_requested', review_note = $1, reviewed_by_user_id = $2, reviewed_at = NOW(), updated_at = NOW()
+		WHERE therapist_profile_id = $3 AND status = 'pending'
+	`, reason, adminUserID, profileID)
+	if err != nil {
+		return nil, err
+	}
+
+	_, err = tx.Exec(ctx, `
+		INSERT INTO audit_logs (
+			actor_user_id, actor_role_code, action_code, action_summary, 
+			subject_type, subject_id, reason, created_at
+		) VALUES (
+			$1, 'admin', 'therapist.request_resubmission', 'Admin requested therapist onboarding resubmission', 
+			'therapist_profile', $2, $3, NOW()
+		)
+	`, adminUserID, profileID, reason)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+
+	return &AdminRequestResubmissionResponse{
+		TherapistProfileID: profileID,
+		OnboardingStatus:   string(OnboardingStatusProfileIncomplete),
+		Message:            "Resubmission requested from therapist.",
+	}, nil
+}
+
+func (r *therapistRepositoryImpl) AdminUpdateOperationalStatus(ctx context.Context, profileID string, newStatus string, reason string, adminUserID string, isSuperAdmin bool) (*AdminUpdateOperationalStatusResponse, error) {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+
+	var currentStatus string
+	err = tx.QueryRow(ctx, `
+		SELECT operational_status 
+		FROM therapist_profiles 
+		WHERE id = $1 FOR UPDATE
+	`, profileID).Scan(&currentStatus)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrTherapistNotFound
+		}
+		return nil, err
+	}
+
+	if currentStatus == newStatus {
+		return nil, errors.New("therapist is already in the requested operational status")
+	}
+
+	// Rule Check
+	if newStatus == string(OperationalStatusSuspended) && !isSuperAdmin {
+		return nil, errors.New("only super admins can suspend a therapist")
+	}
+	if currentStatus == string(OperationalStatusSuspended) && !isSuperAdmin {
+		return nil, errors.New("only super admins can reactivate a suspended therapist")
+	}
+
+	_, err = tx.Exec(ctx, `
+		UPDATE therapist_profiles 
+		SET operational_status = $1, updated_at = NOW() 
+		WHERE id = $2
+	`, newStatus, profileID)
+	if err != nil {
+		return nil, err
+	}
+
+	_, err = tx.Exec(ctx, `
+		INSERT INTO therapist_status_history (
+			therapist_profile_id, old_status, new_status, reason, changed_by_user_id, change_source, created_at
+		) VALUES (
+			$1, $2, $3, $4, $5, 'admin', NOW()
+		)
+	`, profileID, currentStatus, newStatus, reason, adminUserID)
+	if err != nil {
+		return nil, err
+	}
+
+	_, err = tx.Exec(ctx, `
+		INSERT INTO audit_logs (
+			actor_user_id, actor_role_code, action_code, action_summary, 
+			subject_type, subject_id, reason, created_at
+		) VALUES (
+			$1, 'admin', 'therapist.update_operational_status', 'Admin updated therapist operational status', 
+			'therapist_profile', $2, $3, NOW()
+		)
+	`, adminUserID, profileID, reason)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+
+	return &AdminUpdateOperationalStatusResponse{
+		TherapistProfileID: profileID,
+		OldStatus:          currentStatus,
+		NewStatus:          newStatus,
+	}, nil
+}
+
+func (r *therapistRepositoryImpl) AdminGetTherapistReviewHistory(ctx context.Context, profileID string) ([]AdminTherapistReviewDto, error) {
+	rows, err := r.db.Query(ctx, `
+		SELECT 
+			id, review_type, status, submitted_at, reviewed_at, review_note, rejection_reason
+		FROM therapist_onboarding_reviews
+		WHERE therapist_profile_id = $1
+		ORDER BY submitted_at DESC
+	`, profileID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var reviews []AdminTherapistReviewDto
+	for rows.Next() {
+		var rev AdminTherapistReviewDto
+		if err := rows.Scan(
+			&rev.ID,
+			&rev.ReviewType,
+			&rev.Status,
+			&rev.SubmittedAt,
+			&rev.ReviewedAt,
+			&rev.ReviewNote,
+			&rev.RejectionReason,
+		); err != nil {
+			return nil, err
+		}
+		reviews = append(reviews, rev)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	if reviews == nil {
+		reviews = make([]AdminTherapistReviewDto, 0)
+	}
+
+	return reviews, nil
+}
+
+func (r *therapistRepositoryImpl) AdminGetTherapistStatusHistory(ctx context.Context, profileID string) ([]AdminTherapistStatusHistoryDto, error) {
+	rows, err := r.db.Query(ctx, `
+		SELECT 
+			old_status, new_status, reason, change_source, created_at
+		FROM therapist_status_history
+		WHERE therapist_profile_id = $1
+		ORDER BY created_at DESC
+	`, profileID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var history []AdminTherapistStatusHistoryDto
+	for rows.Next() {
+		var hist AdminTherapistStatusHistoryDto
+		if err := rows.Scan(
+			&hist.OldStatus,
+			&hist.NewStatus,
+			&hist.Reason,
+			&hist.ChangeSource,
+			&hist.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		history = append(history, hist)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	if history == nil {
+		history = make([]AdminTherapistStatusHistoryDto, 0)
+	}
+
+	return history, nil
+}
+
+
 
 func (r *therapistRepositoryImpl) GetOnboardingStatusData(ctx context.Context, userID string) (*OnboardingStatusResponseData, error) {
 	var p struct {

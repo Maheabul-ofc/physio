@@ -28,16 +28,13 @@ const (
 
 
 type Therapist struct {
-	ID                     string          `json:"id"`
-	UserID                 string          `json:"user_id"`
-	Status                 string          `json:"status"`
-	IsVerified             bool            `json:"is_verified"`
-	IsVisibleForMatching   bool            `json:"is_visible_for_matching"`
-	IsAcceptingNewPatients bool            `json:"is_accepting_new_patients"`
-	InternalNotes          *string         `json:"internal_notes"`
-	Balance                decimal.Decimal `json:"balance"`
-	CreatedAt              time.Time       `json:"created_at"`
-	UpdatedAt              time.Time       `json:"updated_at"`
+	ID               string          `json:"id"`
+	UserID           string          `json:"user_id"`
+	Status           string          `json:"status"`
+	IsVerified       bool            `json:"is_verified"`
+	Balance          decimal.Decimal `json:"balance"`
+	CreatedAt        time.Time       `json:"created_at"`
+	UpdatedAt        time.Time       `json:"updated_at"`
 }
 
 type TherapistProfile struct {

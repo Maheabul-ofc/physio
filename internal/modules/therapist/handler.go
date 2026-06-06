@@ -3,10 +3,12 @@ package therapist
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 
 	commonauth "github.com/elvis902/physio-backend/internal/common/auth"
 	apperrors "github.com/elvis902/physio-backend/internal/common/errors"
 	"github.com/elvis902/physio-backend/internal/common/response"
+
 	"github.com/go-chi/chi/v5"
 	"github.com/go-playground/validator/v10"
 )
@@ -171,63 +173,98 @@ func (h *TherapistHandler) SubmitOnboarding(w http.ResponseWriter, r *http.Reque
 	response.OK(w, res, "Profile submitted successfully")
 }
 
-func (h *TherapistHandler) AdminGetProfile(w http.ResponseWriter, r *http.Request) {
-	userID := chi.URLParam(r, "userId")
-	if userID == "" {
-		response.Error(w, apperrors.BadRequest("user id is required"))
-		return
+func (h *TherapistHandler) AdminListTherapists(w http.ResponseWriter, r *http.Request) {
+	// Build filters from all supported query params
+	filters := &AdminListTherapistsFilters{}
+
+	if v := r.URL.Query().Get("onboarding_status"); v != "" {
+		filters.OnboardingStatus = &v
+	}
+	if v := r.URL.Query().Get("operational_status"); v != "" {
+		filters.OperationalStatus = &v
+	}
+	if v := r.URL.Query().Get("therapy_type_code"); v != "" {
+		filters.TherapyTypeCode = &v
+	}
+	if v := r.URL.Query().Get("search"); v != "" {
+		filters.Search = &v
 	}
 
-	profile, err := h.svc.GetTherapistProfile(r.Context(), userID)
+	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	if page < 1 {
+		page = 1
+	}
+	pageSize, _ := strconv.Atoi(r.URL.Query().Get("page_size"))
+	if pageSize < 1 || pageSize > 100 {
+		pageSize = 20
+	}
+	filters.Page = page
+	filters.PageSize = pageSize
+
+	res, err := h.svc.AdminListTherapists(r.Context(), filters)
 	if err != nil {
 		response.Error(w, err)
 		return
 	}
 
-	response.OK(w, profile, "Therapist profile retrieved successfully")
+	response.OK(w, res, "Therapists retrieved successfully")
 }
 
-func (h *TherapistHandler) AdminUpdateProfileDetails(w http.ResponseWriter, r *http.Request) {
-	userID := chi.URLParam(r, "userId")
-	if userID == "" {
-		response.Error(w, apperrors.BadRequest("user id is required"))
+func (h *TherapistHandler) AdminGetTherapistByProfileID(w http.ResponseWriter, r *http.Request) {
+	profileID := chi.URLParam(r, "therapist_profile_id")
+	if profileID == "" {
+		response.Error(w, apperrors.BadRequest("therapist profile id is required"))
 		return
 	}
 
-	var req AdminUpdateTherapistRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		response.Error(w, apperrors.BadRequest("invalid request body"))
-		return
-	}
-
-	updated, err := h.svc.AdminUpdateTherapistProfile(r.Context(), userID, &req)
+	res, err := h.svc.AdminGetTherapistByProfileID(r.Context(), profileID)
 	if err != nil {
 		response.Error(w, err)
 		return
 	}
 
-	response.OK(w, updated, "Therapist profile updated successfully")
+	response.OK(w, res, "Therapist retrieved successfully")
 }
 
-func (h *TherapistHandler) AdminApprove(w http.ResponseWriter, r *http.Request) {
-	userID := chi.URLParam(r, "userId")
-	if userID == "" {
-		response.Error(w, apperrors.BadRequest("user id is required"))
+func (h *TherapistHandler) AdminApproveByProfileID(w http.ResponseWriter, r *http.Request) {
+	profileID := chi.URLParam(r, "therapist_profile_id")
+	if profileID == "" {
+		response.Error(w, apperrors.BadRequest("therapist profile id is required"))
 		return
 	}
 
-	if err := h.svc.Approve(r.Context(), userID); err != nil {
+	// Auth first, before any body processing
+	authUser, err := commonauth.RequireAuthUserFromRequest(r)
+	if err != nil {
+		response.Error(w, apperrors.Unauthorized(""))
+		return
+	}
+
+	var req AdminApproveTherapistRequest
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&req)
+	}
+
+	res, err := h.svc.AdminApproveByProfileID(r.Context(), profileID, authUser.UserID, req.ReviewNote)
+	if err != nil {
 		response.Error(w, err)
 		return
 	}
 
-	response.OK(w, map[string]string{"message": "therapist approved successfully"}, "Therapist approved successfully")
+	response.OK(w, res, "Therapist approved successfully")
 }
 
-func (h *TherapistHandler) AdminReject(w http.ResponseWriter, r *http.Request) {
-	userID := chi.URLParam(r, "userId")
-	if userID == "" {
-		response.Error(w, apperrors.BadRequest("user id is required"))
+func (h *TherapistHandler) AdminRejectByProfileID(w http.ResponseWriter, r *http.Request) {
+	profileID := chi.URLParam(r, "therapist_profile_id")
+	if profileID == "" {
+		response.Error(w, apperrors.BadRequest("therapist profile id is required"))
+		return
+	}
+
+	// Auth first
+	authUser, err := commonauth.RequireAuthUserFromRequest(r)
+	if err != nil {
+		response.Error(w, apperrors.Unauthorized(""))
 		return
 	}
 
@@ -237,33 +274,118 @@ func (h *TherapistHandler) AdminReject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.svc.Reject(r.Context(), userID, req.Reason); err != nil {
+	if err := h.validate.Struct(&req); err != nil {
+		response.Error(w, apperrors.ValidationError(err.Error()))
+		return
+	}
+
+	res, err := h.svc.AdminRejectByProfileID(r.Context(), profileID, authUser.UserID, req.Reason)
+	if err != nil {
 		response.Error(w, err)
 		return
 	}
 
-	response.OK(w, map[string]string{"message": "therapist rejected successfully"}, "Therapist rejected successfully")
+	response.OK(w, res, "Therapist rejected successfully")
 }
 
-func (h *TherapistHandler) AdminSuspend(w http.ResponseWriter, r *http.Request) {
-	userID := chi.URLParam(r, "userId")
-	if userID == "" {
-		response.Error(w, apperrors.BadRequest("user id is required"))
+func (h *TherapistHandler) AdminRequestResubmissionByProfileID(w http.ResponseWriter, r *http.Request) {
+	profileID := chi.URLParam(r, "therapist_profile_id")
+	if profileID == "" {
+		response.Error(w, apperrors.BadRequest("therapist profile id is required"))
 		return
 	}
 
-	var req AdminSuspendTherapistRequest
+	// Auth first
+	authUser, err := commonauth.RequireAuthUserFromRequest(r)
+	if err != nil {
+		response.Error(w, apperrors.Unauthorized(""))
+		return
+	}
+
+	var req AdminRequestResubmissionRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		response.Error(w, apperrors.BadRequest("invalid request body"))
 		return
 	}
 
-	if err := h.svc.Suspend(r.Context(), userID, req.Reason); err != nil {
+	if err := h.validate.Struct(&req); err != nil {
+		response.Error(w, apperrors.ValidationError(err.Error()))
+		return
+	}
+
+	res, err := h.svc.AdminRequestResubmissionByProfileID(r.Context(), profileID, authUser.UserID, req.Reason)
+	if err != nil {
 		response.Error(w, err)
 		return
 	}
 
-	response.OK(w, map[string]string{"message": "therapist suspended successfully"}, "Therapist suspended successfully")
+	response.OK(w, res, "Resubmission requested successfully")
+}
+
+func (h *TherapistHandler) AdminUpdateOperationalStatus(w http.ResponseWriter, r *http.Request) {
+	profileID := chi.URLParam(r, "therapist_profile_id")
+	if profileID == "" {
+		response.Error(w, apperrors.BadRequest("therapist profile id is required"))
+		return
+	}
+
+	// Auth first
+	authUser, err := commonauth.RequireAuthUserFromRequest(r)
+	if err != nil {
+		response.Error(w, apperrors.Unauthorized(""))
+		return
+	}
+
+	var req AdminUpdateOperationalStatusRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		response.Error(w, apperrors.BadRequest("invalid request body"))
+		return
+	}
+
+	if err := h.validate.Struct(&req); err != nil {
+		response.Error(w, apperrors.ValidationError(err.Error()))
+		return
+	}
+
+	res, err := h.svc.AdminUpdateOperationalStatus(r.Context(), profileID, &req, authUser)
+	if err != nil {
+		response.Error(w, err)
+		return
+	}
+
+	response.OK(w, res, "Therapist operational status updated successfully")
+}
+
+func (h *TherapistHandler) AdminGetTherapistReviewHistory(w http.ResponseWriter, r *http.Request) {
+	profileID := chi.URLParam(r, "therapist_profile_id")
+	if profileID == "" {
+		response.Error(w, apperrors.BadRequest("therapist profile id is required"))
+		return
+	}
+
+	res, err := h.svc.AdminGetTherapistReviewHistory(r.Context(), profileID)
+	if err != nil {
+		response.Error(w, err)
+		return
+	}
+
+	response.OK(w, res, "Therapist review history retrieved successfully")
+}
+
+func (h *TherapistHandler) AdminGetTherapistStatusHistory(w http.ResponseWriter, r *http.Request) {
+	profileID := chi.URLParam(r, "therapist_profile_id")
+	if profileID == "" {
+		response.Error(w, apperrors.BadRequest("therapist profile id is required"))
+		return
+	}
+
+	res, err := h.svc.AdminGetTherapistStatusHistory(r.Context(), profileID)
+	if err != nil {
+		response.Error(w, err)
+		return
+	}
+
+	response.OK(w, res, "Therapist status history retrieved successfully")
 }
 
 func (h *TherapistHandler) GetOnboardingStatus(w http.ResponseWriter, r *http.Request) {
