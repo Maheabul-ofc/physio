@@ -610,8 +610,11 @@ func (r *therapistRepositoryImpl) AdminApproveByProfileID(ctx context.Context, p
 		return nil, err
 	}
 
-	if p.OnboardingStatus == string(OnboardingStatusApproved) {
-		return nil, errors.New("therapist is already approved")
+	// Issue 1: only allow approval from pending_review or pending_re_review
+	allowedForApprove := p.OnboardingStatus == string(OnboardingStatusPendingReview) ||
+		p.OnboardingStatus == string(OnboardingStatusPendingReReview)
+	if !allowedForApprove {
+		return nil, errors.New("therapist must be in pending_review or pending_re_review to be approved")
 	}
 
 	newOperationalStatus := p.OperationalStatus
@@ -663,15 +666,43 @@ func (r *therapistRepositoryImpl) AdminApproveByProfileID(ctx context.Context, p
 		}
 	}
 
+	// Issue 4: initialize commission balance row on first approval
+	_, err = tx.Exec(ctx, `
+		INSERT INTO therapist_commission_balances (therapist_profile_id, balance, created_at, updated_at)
+		VALUES ($1, 0, NOW(), NOW())
+		ON CONFLICT (therapist_profile_id) DO NOTHING
+	`, profileID)
+	if err != nil {
+		return nil, err
+	}
+
+	// Issue 6: include old_values/new_values in audit log
+	oldApproveValuesJSON := fmt.Sprintf(`{"onboarding_status": "%s", "operational_status": "%s"}`, p.OnboardingStatus, p.OperationalStatus)
+	newApproveValuesJSON := fmt.Sprintf(`{"onboarding_status": "approved", "operational_status": "%s"}`, newOperationalStatus)
+
 	_, err = tx.Exec(ctx, `
 		INSERT INTO audit_logs (
 			actor_user_id, actor_role_code, action_code, action_summary, 
-			subject_type, subject_id, reason, created_at
+			subject_type, subject_id, reason, old_values, new_values, created_at
 		) VALUES (
 			$1, 'admin', 'therapist.approve', 'Admin approved therapist onboarding', 
-			'therapist_profile', $2, 'Onboarding review completed', NOW()
+			'therapist_profile', $2, 'Onboarding review completed', $3::jsonb, $4::jsonb, NOW()
 		)
-	`, adminUserID, profileID)
+	`, adminUserID, profileID, oldApproveValuesJSON, newApproveValuesJSON)
+	if err != nil {
+		return nil, err
+	}
+
+	// Issue 5: notify therapist of approval
+	_, err = tx.Exec(ctx, `
+		INSERT INTO notifications (
+			recipient_user_id, notification_type, channel, title, body, priority, status, created_at, updated_at
+		) VALUES (
+			$1, 'onboarding_approved', 'in_app', 'Profile Approved',
+			'Your therapist profile has been approved. You can now start receiving bookings once your balance is funded.',
+			'high', 'created', NOW(), NOW()
+		)
+	`, p.UserID)
 	if err != nil {
 		return nil, err
 	}
@@ -697,12 +728,13 @@ func (r *therapistRepositoryImpl) AdminRejectByProfileID(ctx context.Context, pr
 
 	var p struct {
 		OnboardingStatus string
+		UserID           string
 	}
 	err = tx.QueryRow(ctx, `
-		SELECT onboarding_status 
+		SELECT onboarding_status, user_id 
 		FROM therapist_profiles 
 		WHERE id = $1 FOR UPDATE
-	`, profileID).Scan(&p.OnboardingStatus)
+	`, profileID).Scan(&p.OnboardingStatus, &p.UserID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrTherapistNotFound
@@ -710,8 +742,11 @@ func (r *therapistRepositoryImpl) AdminRejectByProfileID(ctx context.Context, pr
 		return nil, err
 	}
 
-	if p.OnboardingStatus == string(OnboardingStatusRejected) {
-		return nil, errors.New("therapist is already rejected")
+	// Issue 2: only allow rejection from pending_review or pending_re_review
+	allowedForReject := p.OnboardingStatus == string(OnboardingStatusPendingReview) ||
+		p.OnboardingStatus == string(OnboardingStatusPendingReReview)
+	if !allowedForReject {
+		return nil, errors.New("therapist must be in pending_review or pending_re_review to be rejected")
 	}
 
 	var rejectedAt time.Time
@@ -738,15 +773,31 @@ func (r *therapistRepositoryImpl) AdminRejectByProfileID(ctx context.Context, pr
 		return nil, err
 	}
 
+	// Issue 6: include old_values/new_values in audit log
+	oldRejectValuesJSON := fmt.Sprintf(`{"onboarding_status": "%s"}`, p.OnboardingStatus)
 	_, err = tx.Exec(ctx, `
 		INSERT INTO audit_logs (
 			actor_user_id, actor_role_code, action_code, action_summary, 
-			subject_type, subject_id, reason, created_at
+			subject_type, subject_id, reason, old_values, new_values, created_at
 		) VALUES (
 			$1, 'admin', 'therapist.reject', 'Admin rejected therapist onboarding', 
-			'therapist_profile', $2, $3, NOW()
+			'therapist_profile', $2, $3, $4::jsonb, '{"onboarding_status": "rejected"}'::jsonb, NOW()
 		)
-	`, adminUserID, profileID, reason)
+	`, adminUserID, profileID, reason, oldRejectValuesJSON)
+	if err != nil {
+		return nil, err
+	}
+
+	// Issue 5: notify therapist of rejection
+	_, err = tx.Exec(ctx, `
+		INSERT INTO notifications (
+			recipient_user_id, notification_type, channel, title, body, priority, status, created_at, updated_at
+		) VALUES (
+			$1, 'onboarding_rejected', 'in_app', 'Profile Rejected',
+			'Your therapist profile was rejected. Please review the reason and resubmit.',
+			'high', 'created', NOW(), NOW()
+		)
+	`, p.UserID)
 	if err != nil {
 		return nil, err
 	}
@@ -771,12 +822,13 @@ func (r *therapistRepositoryImpl) AdminRequestResubmissionByProfileID(ctx contex
 
 	var p struct {
 		OnboardingStatus string
+		UserID           string
 	}
 	err = tx.QueryRow(ctx, `
-		SELECT onboarding_status 
+		SELECT onboarding_status, user_id 
 		FROM therapist_profiles 
 		WHERE id = $1 FOR UPDATE
-	`, profileID).Scan(&p.OnboardingStatus)
+	`, profileID).Scan(&p.OnboardingStatus, &p.UserID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrTherapistNotFound
@@ -788,10 +840,12 @@ func (r *therapistRepositoryImpl) AdminRequestResubmissionByProfileID(ctx contex
 		return nil, errors.New("therapist must be pending review to request resubmission")
 	}
 
+	// Issue 3: LLD §11.8 recommends `rejected` status (not `profile_incomplete`) for simpler lifecycle
 	_, err = tx.Exec(ctx, `
 		UPDATE therapist_profiles 
 		SET 
-			onboarding_status = 'profile_incomplete', 
+			onboarding_status = 'rejected', 
+			rejected_at = NOW(),
 			rejection_reason = $1,
 			updated_at = NOW() 
 		WHERE id = $2
@@ -809,15 +863,31 @@ func (r *therapistRepositoryImpl) AdminRequestResubmissionByProfileID(ctx contex
 		return nil, err
 	}
 
+	// Issue 6: include old_values/new_values in audit log
+	oldResubValuesJSON := fmt.Sprintf(`{"onboarding_status": "%s"}`, p.OnboardingStatus)
 	_, err = tx.Exec(ctx, `
 		INSERT INTO audit_logs (
 			actor_user_id, actor_role_code, action_code, action_summary, 
-			subject_type, subject_id, reason, created_at
+			subject_type, subject_id, reason, old_values, new_values, created_at
 		) VALUES (
 			$1, 'admin', 'therapist.request_resubmission', 'Admin requested therapist onboarding resubmission', 
-			'therapist_profile', $2, $3, NOW()
+			'therapist_profile', $2, $3, $4::jsonb, '{"onboarding_status": "rejected"}'::jsonb, NOW()
 		)
-	`, adminUserID, profileID, reason)
+	`, adminUserID, profileID, reason, oldResubValuesJSON)
+	if err != nil {
+		return nil, err
+	}
+
+	// Issue 5: notify therapist of resubmission request
+	_, err = tx.Exec(ctx, `
+		INSERT INTO notifications (
+			recipient_user_id, notification_type, channel, title, body, priority, status, created_at, updated_at
+		) VALUES (
+			$1, 'onboarding_resubmission_requested', 'in_app', 'Profile Changes Requested',
+			'Admin has requested changes in your onboarding details. Please review and resubmit.',
+			'high', 'created', NOW(), NOW()
+		)
+	`, p.UserID)
 	if err != nil {
 		return nil, err
 	}
@@ -826,9 +896,10 @@ func (r *therapistRepositoryImpl) AdminRequestResubmissionByProfileID(ctx contex
 		return nil, err
 	}
 
+	// Issue 3: return `rejected` status (LLD §11.8 recommendation)
 	return &AdminRequestResubmissionResponse{
 		TherapistProfileID: profileID,
-		OnboardingStatus:   string(OnboardingStatusProfileIncomplete),
+		OnboardingStatus:   string(OnboardingStatusRejected),
 		Message:            "Resubmission requested from therapist.",
 	}, nil
 }
@@ -840,12 +911,13 @@ func (r *therapistRepositoryImpl) AdminUpdateOperationalStatus(ctx context.Conte
 	}
 	defer tx.Rollback(ctx)
 
-	var currentStatus string
+	// Issue 7 / Issue 5: also fetch user_id for notification and to determine actor context
+	var currentStatus, therapistUserID string
 	err = tx.QueryRow(ctx, `
-		SELECT operational_status 
+		SELECT operational_status, user_id 
 		FROM therapist_profiles 
 		WHERE id = $1 FOR UPDATE
-	`, profileID).Scan(&currentStatus)
+	`, profileID).Scan(&currentStatus, &therapistUserID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrTherapistNotFound
@@ -874,26 +946,52 @@ func (r *therapistRepositoryImpl) AdminUpdateOperationalStatus(ctx context.Conte
 		return nil, err
 	}
 
+	// Issue 7: use correct change_source and actor_role_code based on role
+	changeSource := "admin"
+	actorRoleCode := "admin"
+	if isSuperAdmin {
+		changeSource = "super_admin"
+		actorRoleCode = "super_admin"
+	}
+
 	_, err = tx.Exec(ctx, `
 		INSERT INTO therapist_status_history (
 			therapist_profile_id, old_status, new_status, reason, changed_by_user_id, change_source, created_at
 		) VALUES (
-			$1, $2, $3, $4, $5, 'admin', NOW()
+			$1, $2, $3, $4, $5, $6, NOW()
 		)
-	`, profileID, currentStatus, newStatus, reason, adminUserID)
+	`, profileID, currentStatus, newStatus, reason, adminUserID, changeSource)
 	if err != nil {
 		return nil, err
 	}
 
+	// Issue 6: include old_values/new_values in audit log
+	oldOpValuesJSON := fmt.Sprintf(`{"operational_status": "%s"}`, currentStatus)
+	newOpValuesJSON := fmt.Sprintf(`{"operational_status": "%s"}`, newStatus)
+
 	_, err = tx.Exec(ctx, `
 		INSERT INTO audit_logs (
 			actor_user_id, actor_role_code, action_code, action_summary, 
-			subject_type, subject_id, reason, created_at
+			subject_type, subject_id, reason, old_values, new_values, created_at
 		) VALUES (
-			$1, 'admin', 'therapist.update_operational_status', 'Admin updated therapist operational status', 
-			'therapist_profile', $2, $3, NOW()
+			$1, $2, 'therapist.update_operational_status', 'Admin updated therapist operational status', 
+			'therapist_profile', $3, $4, $5::jsonb, $6::jsonb, NOW()
 		)
-	`, adminUserID, profileID, reason)
+	`, adminUserID, actorRoleCode, profileID, reason, oldOpValuesJSON, newOpValuesJSON)
+	if err != nil {
+		return nil, err
+	}
+
+	// Issue 5: notify therapist of status change
+	_, err = tx.Exec(ctx, `
+		INSERT INTO notifications (
+			recipient_user_id, notification_type, channel, title, body, priority, status, created_at, updated_at
+		) VALUES (
+			$1, 'operational_status_changed', 'in_app', 'Account Status Changed',
+			'Your therapist account status has been updated.',
+			'normal', 'created', NOW(), NOW()
+		)
+	`, therapistUserID)
 	if err != nil {
 		return nil, err
 	}
@@ -1047,18 +1145,19 @@ func (r *therapistRepositoryImpl) GetOnboardingStatusData(ctx context.Context, u
 	}
 
 	// Check if required documents are uploaded
+	// Issue 8: include profile_photo in mandatory doc check (LLD §8)
 	var mandDocCount int
 	err = r.db.QueryRow(ctx, `
 		SELECT COUNT(DISTINCT document_type)
 		FROM therapist_documents
 		WHERE therapist_profile_id = $1 
 		  AND status = 'submitted'
-		  AND document_type IN ('government_id', 'qualification_certificate')
+		  AND document_type IN ('government_id', 'qualification_certificate', 'profile_photo')
 	`, p.ID).Scan(&mandDocCount)
 	if err != nil {
 		return nil, err
 	}
-	hasRequiredDocuments := (mandDocCount == 2)
+	hasRequiredDocuments := (mandDocCount == 3)
 
 	// Calculate state machine
 	isSubmittableStatus := (p.OnboardingStatus == string(OnboardingStatusProfileIncomplete) || p.OnboardingStatus == string(OnboardingStatusRejected))

@@ -174,6 +174,10 @@ func (h *TherapistHandler) SubmitOnboarding(w http.ResponseWriter, r *http.Reque
 }
 
 func (h *TherapistHandler) AdminListTherapists(w http.ResponseWriter, r *http.Request) {
+	// Issue 9: extract authUser for logging/auditing consistency (auth is already enforced by middleware)
+	authUser, _ := commonauth.RequireAuthUserFromRequest(r)
+	_ = authUser // available for logging; not needed for the list query itself
+
 	// Build filters from all supported query params
 	filters := &AdminListTherapistsFilters{}
 
