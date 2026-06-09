@@ -14,20 +14,35 @@ func RegisterRoutes(r chi.Router, h *TherapistHandler, auth func(http.Handler) h
 		r.Use(auth)
 		r.Use(commonmiddleware.RequireRole(commonauth.RoleTherapist))
 
+		// Onboarding status
 		r.Get("/onboarding/status", h.GetOnboardingStatus)
+		r.Post("/onboarding/submit", h.SubmitProfile)
+
+		// Profile
 		r.Get("/profile", h.GetProfile)
 		r.Put("/profile", h.UpdateProfile)
+
+		// Therapy types
 		r.Put("/therapy-types", h.UpdateTherapyTypes)
+
+		// Documents — POST /api/v1/therapist/documents
+		//             GET  /api/v1/therapist/documents
+		//             PATCH /api/v1/therapist/documents/{document_id}/replace
+		r.Route("/documents", func(r chi.Router) {
+			r.Post("/", h.AddDocument)
+			r.Get("/", h.ListDocuments)
+			r.Patch("/{document_id}/replace", h.ReplaceDocument)
+		})
 		r.Get("/availability", h.GetAvailability)
 		r.Put("/availability", h.UpdateAvailability)
 		r.Post("/onboarding/submit", h.SubmitOnboarding)
 	})
 
-	// Compatibility routes under /api/v1/therapists
+	// Admin routes under /api/v1/therapists/admin
 	r.Route("/therapists", func(r chi.Router) {
 		r.Use(auth)
-		
-		// Therapist routes
+
+		// Therapist self-service compatibility routes
 		r.Group(func(r chi.Router) {
 			r.Use(commonmiddleware.RequireRole(commonauth.RoleTherapist))
 			r.Get("/me/balance", h.GetBalance)
@@ -42,7 +57,7 @@ func RegisterRoutes(r chi.Router, h *TherapistHandler, auth func(http.Handler) h
 	r.Route("/admin/therapists", func(r chi.Router) {
 		r.Use(auth)
 		r.Use(commonmiddleware.RequireRole(commonauth.RoleAdmin))
-		
+
 		r.Get("/", h.AdminListTherapists)
 		r.Get("/{therapist_profile_id}", h.AdminGetTherapistByProfileID)
 		r.Post("/{therapist_profile_id}/approve", h.AdminApproveByProfileID)

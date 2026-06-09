@@ -1,4 +1,0 @@
--- Note: PostgreSQL does not support removing enum values directly.
--- To roll back, you would need to recreate the enum without 'ESCALATED'.
--- For local dev, just leave the value in place — it causes no harm.
--- In production, never roll this back once bookings have used the ESCALATED status.
