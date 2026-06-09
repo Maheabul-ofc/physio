@@ -570,14 +570,20 @@ func (r *therapistRepositoryImpl) AdminGetTherapistByProfileID(ctx context.Conte
 		windows = []TherapistAvailabilityWindow{}
 	}
 
-	// Fetch review history
-	reviews, _ := r.AdminGetTherapistReviewHistory(ctx, p.ID)
+	// Fetch review history — propagate error instead of silently swallowing it
+	reviews, err := r.AdminGetTherapistReviewHistory(ctx, p.ID)
+	if err != nil {
+		return nil, err
+	}
 	if reviews == nil {
 		reviews = []AdminTherapistReviewDto{}
 	}
 
-	// Fetch status history
-	statusHistory, _ := r.AdminGetTherapistStatusHistory(ctx, p.ID)
+	// Fetch status history — propagate error instead of silently swallowing it
+	statusHistory, err := r.AdminGetTherapistStatusHistory(ctx, p.ID)
+	if err != nil {
+		return nil, err
+	}
 	if statusHistory == nil {
 		statusHistory = []AdminTherapistStatusHistoryDto{}
 	}
@@ -672,7 +678,61 @@ func (r *therapistRepositoryImpl) AdminApproveByProfileID(ctx context.Context, p
 		}
 	}
 
-	// Issue 4: initialize commission balance row on first approval
+	// Pre-approval completeness check (LLD §13.3): verify profile, documents,
+	// therapy types, and availability are all present before approving.
+	var preCheckFailed bool
+	var hasTherapyTypesCheck bool
+	err = tx.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM therapist_therapy_types
+			WHERE therapist_profile_id = $1 AND is_active = true
+		)
+	`, profileID).Scan(&hasTherapyTypesCheck)
+	if err != nil {
+		return nil, err
+	}
+
+	var hasAvailabilityCheck bool
+	err = tx.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM therapist_availability_windows
+			WHERE therapist_profile_id = $1 AND is_active = true
+		)
+	`, profileID).Scan(&hasAvailabilityCheck)
+	if err != nil {
+		return nil, err
+	}
+
+	var mandDocCount int
+	err = tx.QueryRow(ctx, `
+		SELECT COUNT(DISTINCT document_type)
+		FROM therapist_documents
+		WHERE therapist_profile_id = $1
+		  AND status = 'submitted'
+		  AND document_type IN ('government_id', 'qualification_certificate', 'profile_photo')
+	`, profileID).Scan(&mandDocCount)
+	if err != nil {
+		return nil, err
+	}
+
+	var isProfileCompleteCheck bool
+	err = tx.QueryRow(ctx, `SELECT is_profile_complete FROM therapist_profiles WHERE id = $1`, profileID).Scan(&isProfileCompleteCheck)
+	if err != nil {
+		return nil, err
+	}
+
+	if !isProfileCompleteCheck || !hasTherapyTypesCheck || mandDocCount < 3 || !hasAvailabilityCheck {
+		preCheckFailed = true
+	}
+	if preCheckFailed {
+		return nil, errors.New("cannot approve: therapist profile is incomplete, missing required documents, therapy types, or availability windows")
+	}
+
+	// Initialize commission balance row on first approval
+	// TODO: also assign default commission_profiles row once migration 023 (commission_profiles) is added.
+	//       INSERT INTO therapist_commission_profile_history (therapist_profile_id, commission_profile_id, assigned_at, assigned_by_user_id)
+	//       SELECT $1, id, NOW(), $2 FROM commission_profiles WHERE is_default = true LIMIT 1
+	//       ON CONFLICT DO NOTHING
 	_, err = tx.Exec(ctx, `
 		INSERT INTO therapist_commission_balances (therapist_profile_id, balance, created_at, updated_at)
 		VALUES ($1, 0, NOW(), NOW())
@@ -682,7 +742,7 @@ func (r *therapistRepositoryImpl) AdminApproveByProfileID(ctx context.Context, p
 		return nil, err
 	}
 
-	// Issue 6: include old_values/new_values in audit log
+	// include old_values/new_values in audit log
 	oldApproveValuesJSON := fmt.Sprintf(`{"onboarding_status": "%s", "operational_status": "%s"}`, p.OnboardingStatus, p.OperationalStatus)
 	newApproveValuesJSON := fmt.Sprintf(`{"onboarding_status": "approved", "operational_status": "%s"}`, newOperationalStatus)
 
