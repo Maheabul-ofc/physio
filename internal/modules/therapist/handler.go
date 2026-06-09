@@ -237,6 +237,11 @@ func (h *TherapistHandler) AdminReject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if err := h.validate.Struct(&req); err != nil {
+		response.Error(w, apperrors.ValidationError(err.Error()))
+		return
+	}
+
 	if err := h.svc.Reject(r.Context(), userID, req.Reason); err != nil {
 		response.Error(w, err)
 		return
@@ -255,6 +260,11 @@ func (h *TherapistHandler) AdminSuspend(w http.ResponseWriter, r *http.Request) 
 	var req AdminSuspendTherapistRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		response.Error(w, apperrors.BadRequest("invalid request body"))
+		return
+	}
+
+	if err := h.validate.Struct(&req); err != nil {
+		response.Error(w, apperrors.ValidationError(err.Error()))
 		return
 	}
 

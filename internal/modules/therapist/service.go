@@ -114,6 +114,14 @@ func (s *therapistService) GetAvailability(ctx context.Context, userID string) (
 func (s *therapistService) UpdateAvailability(ctx context.Context, userID string, req *UpdateAvailabilityRequest) (*UpdateAvailabilityResponse, error) {
 	logger.Info("Updating therapist availability", zap.String("userID", userID))
 
+	// Validate each window: start must be before end
+	for _, w := range req.AvailabilityWindows {
+		if w.StartTime >= w.EndTime {
+			return nil, ErrInvalidInput
+		}
+	}
+
+	// Cross-window overlap check for same day
 	for i, w1 := range req.AvailabilityWindows {
 		for j, w2 := range req.AvailabilityWindows {
 			if i != j && w1.DayOfWeek == w2.DayOfWeek {

@@ -16,7 +16,6 @@ func RegisterRoutes(r chi.Router, h *TherapistHandler, auth func(http.Handler) h
 
 		// Onboarding status
 		r.Get("/onboarding/status", h.GetOnboardingStatus)
-		r.Post("/onboarding/submit", h.SubmitProfile)
 
 		// Profile
 		r.Get("/profile", h.GetProfile)
