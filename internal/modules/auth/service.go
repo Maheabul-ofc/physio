@@ -216,7 +216,7 @@ func (s *serviceImpl) VerifyOTP(
 			phoneCountryCode,
 			phoneNumber,
 			attempt.PhoneE164,
-			req.IntendedRole,
+			strings.ToLower(req.IntendedRole),
 		)
 		if err != nil {
 			return nil, err
@@ -740,7 +740,7 @@ func maskPhoneE164(phoneE164 string) string {
 
 func hasRole(roles []string, requiredRole string) bool {
 	for _, role := range roles {
-		if role == requiredRole {
+		if strings.EqualFold(role, requiredRole) {
 			return true
 		}
 	}
