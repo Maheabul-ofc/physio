@@ -358,7 +358,7 @@ func (r *repositoryImpl) GetUserByID(ctx context.Context, id string) (*User, err
 
 func (r *repositoryImpl) getUserRoles(ctx context.Context, userID string) ([]string, error) {
 	query := `
-		SELECT r.name
+		SELECT r.code
 		FROM roles r
 		JOIN user_roles ur ON r.id = ur.role_id
 		WHERE ur.user_id = $1
@@ -391,7 +391,7 @@ func (r *repositoryImpl) getUserRoles(ctx context.Context, userID string) ([]str
 
 func (r *repositoryImpl) GetUserRolesAndPermissions(ctx context.Context, userID string) ([]string, []string, error) {
 	roleQuery := `
-		SELECT DISTINCT r.name
+		SELECT DISTINCT r.code
 		FROM roles r
 		JOIN user_roles ur ON r.id = ur.role_id
 		WHERE ur.user_id = $1
@@ -487,7 +487,7 @@ func (r *repositoryImpl) CreateUser(
 			INSERT INTO user_roles (user_id, role_id)
 			SELECT $1, id
 			FROM roles
-			WHERE name = $2
+			WHERE code = $2
 		`
 
 		cmdTag, err := tx.Exec(ctx, roleQuery, userID, primaryRole)
@@ -514,7 +514,7 @@ func (r *repositoryImpl) AssignRole(ctx context.Context, userID, roleName string
 		INSERT INTO user_roles (user_id, role_id)
 		SELECT $1, id
 		FROM roles
-		WHERE name = $2
+		WHERE code = $2
 		ON CONFLICT (user_id, role_id) DO NOTHING
 	`
 
@@ -527,7 +527,7 @@ func (r *repositoryImpl) AssignRole(ctx context.Context, userID, roleName string
 		// Either they already have the role, or the role doesn't exist
 		// To distinguish, we check if the role exists
 		var roleID string
-		err = r.db.QueryRow(ctx, "SELECT id::text FROM roles WHERE name = $1", roleName).Scan(&roleID)
+		err = r.db.QueryRow(ctx, "SELECT id::text FROM roles WHERE code = $1", roleName).Scan(&roleID)
 		if err != nil {
 			return ErrRoleNotAllowed
 		}
