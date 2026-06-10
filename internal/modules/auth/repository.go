@@ -814,7 +814,7 @@ func (r *repositoryImpl) UpdateSession(ctx context.Context, id, newRefreshHash s
 		SET
 			refresh_token_hash = $1,
 			expires_at = $2,
-			last_seen_at = NOW(),
+			last_used_at = NOW(),
 			updated_at = NOW()
 		WHERE id = $3
 			AND revoked_at IS NULL
