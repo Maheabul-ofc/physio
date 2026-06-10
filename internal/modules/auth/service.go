@@ -227,7 +227,11 @@ func (s *serviceImpl) VerifyOTP(
 		}
 
 		if !hasRole(user.Roles, req.IntendedRole) {
-			return nil, ErrRoleNotAllowed
+			intendedRoleLower := strings.ToLower(req.IntendedRole)
+			if err := s.repo.AssignRole(ctx, user.ID, intendedRoleLower); err != nil {
+				return nil, err
+			}
+			user.Roles = append(user.Roles, intendedRoleLower)
 		}
 	}
 

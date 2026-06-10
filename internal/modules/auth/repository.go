@@ -20,6 +20,7 @@ type Repository interface {
 	GetUserRolesAndPermissions(ctx context.Context, userID string) ([]string, []string, error)
 
 	CreateUser(ctx context.Context, phoneCountryCode, phoneNumber, phoneE164, primaryRole string) (*User, error)
+	AssignRole(ctx context.Context, userID, roleName string) error
 	UpdateUserLogin(ctx context.Context, userID string) error
 
 	GetPasswordCredentials(ctx context.Context, userID string) (*PasswordCredentials, error)
@@ -505,6 +506,33 @@ func (r *repositoryImpl) CreateUser(
 	}
 
 	return r.GetUserByID(ctx, userID)
+}
+
+func (r *repositoryImpl) AssignRole(ctx context.Context, userID, roleName string) error {
+	roleQuery := `
+		INSERT INTO user_roles (user_id, role_id)
+		SELECT $1, id
+		FROM roles
+		WHERE name = $2
+		ON CONFLICT (user_id, role_id) DO NOTHING
+	`
+
+	cmdTag, err := r.db.Exec(ctx, roleQuery, userID, roleName)
+	if err != nil {
+		return err
+	}
+
+	if cmdTag.RowsAffected() == 0 {
+		// Either they already have the role, or the role doesn't exist
+		// To distinguish, we check if the role exists
+		var roleID string
+		err = r.db.QueryRow(ctx, "SELECT id::text FROM roles WHERE name = $1", roleName).Scan(&roleID)
+		if err != nil {
+			return ErrRoleNotAllowed
+		}
+	}
+
+	return nil
 }
 
 func (r *repositoryImpl) UpdateUserLogin(ctx context.Context, userID string) error {
