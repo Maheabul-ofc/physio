@@ -5,7 +5,7 @@ import "time"
 // Requests
 
 type OTPRequest struct {
-	PhoneCountryCode string `json:"phone_country_code" validate:"required"`
+	PhoneCountryCode string `json:"phone_country_code" validate:"required,min=1,max=5"`
 	PhoneNumber      string `json:"phone_number" validate:"required,min=6,max=15"`
 	IntendedRole     string `json:"intended_role" validate:"required,oneof=PATIENT THERAPIST"`
 }
@@ -30,9 +30,6 @@ type TokenRefreshRequest struct {
 	RefreshToken string `json:"refresh_token" validate:"required"`
 }
 
-type LogoutRequest struct {
-	RefreshToken string `json:"refresh_token" validate:"omitempty"`
-}
 
 type PasswordChangeRequest struct {
 	CurrentPassword string `json:"current_password" validate:"required"`
@@ -50,7 +47,6 @@ type OTPRequestResponse struct {
 
 type AdminLoginResponse struct {
 	AuthChallengeID    string `json:"auth_challenge_id"`
-	OTPAttemptID       string `json:"otp_attempt_id"`
 	PhoneE164Masked    string `json:"phone_e164_masked"`
 	ExpiresInSeconds   int    `json:"expires_in_seconds"`
 	ResendAfterSeconds int    `json:"resend_after_seconds"`

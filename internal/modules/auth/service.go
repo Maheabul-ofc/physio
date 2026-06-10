@@ -3,10 +3,12 @@ package auth
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
 	apperrors "github.com/elvis902/physio-backend/internal/common/errors"
+	"github.com/elvis902/physio-backend/internal/logger"
 
 	"golang.org/x/crypto/bcrypt"
 )
@@ -41,11 +43,22 @@ const (
 	otpRequestRateLimitCount  = 3
 	otpRequestRateLimitWindow = 10 * time.Minute
 
+	otpVerifyRateLimitCount   = 5
+	otpVerifyRateLimitWindow  = 10 * time.Minute
+
 	adminLoginRateLimitCount  = 5
 	adminLoginRateLimitWindow = 15 * time.Minute
 
 	adminAccountLockThreshold = 5
 	adminAccountLockDuration  = 15 * time.Minute
+
+	changePasswordRateLimitCount  = 5
+	changePasswordRateLimitWindow = 15 * time.Minute
+
+	// passwordHashingCost specifies the bcrypt cost factor for password hashing.
+	// OWASP recommends a work factor of at least 12 for new systems (bcrypt.DefaultCost is 10).
+	// This should be reviewed periodically to adjust for hardware performance improvements.
+	passwordHashingCost = 12
 )
 
 type Service interface {
@@ -79,6 +92,14 @@ func NewService(
 	msg91Admin string,
 	refreshTTL time.Duration,
 ) Service {
+	if rateLimiter == nil {
+		if strings.ToLower(os.Getenv("APP_ENV")) == "production" {
+			logger.Fatal("RateLimiter is nil in production environment!")
+		}
+		logger.Warn("RateLimiter was nil; substituting NoopRateLimiter. This is unsafe for production environments.")
+		rateLimiter = NewNoopRateLimiter()
+	}
+
 	return &serviceImpl{
 		repo:            repo,
 		otpProvider:     otpProvider,
@@ -141,12 +162,20 @@ func (s *serviceImpl) VerifyOTP(
 	deviceID string,
 	ip string,
 ) (*SessionResponse, error) {
+	if err := s.allowRateLimit(ctx, "otp_verify:"+req.OTPAttemptID, otpVerifyRateLimitCount, otpVerifyRateLimitWindow); err != nil {
+		return nil, err
+	}
+
 	attempt, err := s.repo.GetOTPAttempt(ctx, req.OTPAttemptID)
 	if err != nil {
 		return nil, err
 	}
 
 	if attempt == nil {
+		return nil, ErrOTPInvalid
+	}
+
+	if attempt.Purpose != otpPurposeLogin {
 		return nil, ErrOTPInvalid
 	}
 
@@ -352,7 +381,6 @@ func (s *serviceImpl) AdminLogin(
 
 	return &AdminLoginResponse{
 		AuthChallengeID:    challengeID,
-		OTPAttemptID:       attemptID,
 		PhoneE164Masked:    maskPhoneE164(user.PhoneE164),
 		ExpiresInSeconds:   int(otpTTL.Seconds()),
 		ResendAfterSeconds: otpResendAfterSeconds,
@@ -398,6 +426,10 @@ func (s *serviceImpl) AdminOTPVerify(
 	}
 
 	if attempt == nil {
+		return nil, ErrOTPInvalid
+	}
+
+	if attempt.Purpose != otpPurposeAdmin2FA {
 		return nil, ErrOTPInvalid
 	}
 
@@ -500,6 +532,19 @@ func (s *serviceImpl) RefreshToken(ctx context.Context, req TokenRefreshRequest)
 		return nil, ErrRefreshTokenInvalid
 	}
 
+	if session.PreviousRefreshTokenHash != nil && *session.PreviousRefreshTokenHash == refreshHash {
+		// Token Rotation Theft Detection:
+		// A previously used refresh token was presented. This strongly indicates the token was stolen
+		// and the legitimate user and attacker are racing to use it.
+		// Immediately revoke the entire session.
+		_ = s.repo.RevokeSession(ctx, session.ID)
+		return nil, ErrSessionRevoked
+	}
+
+	if session.RefreshTokenHash != refreshHash {
+		return nil, ErrRefreshTokenInvalid
+	}
+
 	if session.RevokedAt != nil {
 		return nil, ErrSessionRevoked
 	}
@@ -573,6 +618,10 @@ func (s *serviceImpl) ChangePassword(
 	req PasswordChangeRequest,
 	sessionID string,
 ) (*PasswordChangeResponse, error) {
+	if err := s.allowRateLimit(ctx, "change_password:"+userID, changePasswordRateLimitCount, changePasswordRateLimitWindow); err != nil {
+		return nil, err
+	}
+
 	creds, err := s.repo.GetPasswordCredentials(ctx, userID)
 	if err != nil {
 		return nil, err
@@ -582,11 +631,31 @@ func (s *serviceImpl) ChangePassword(
 		return nil, ErrInvalidCredentials
 	}
 
+	if creds.LockedUntil != nil && time.Now().Before(*creds.LockedUntil) {
+		return nil, ErrAccountLocked
+	}
+
 	if err := bcrypt.CompareHashAndPassword([]byte(creds.PasswordHash), []byte(req.CurrentPassword)); err != nil {
+		failedAttempts := creds.FailedAttemptCount + 1
+
+		var lockedUntil *time.Time
+		if failedAttempts >= adminAccountLockThreshold {
+			lockedAt := time.Now().Add(adminAccountLockDuration)
+			lockedUntil = &lockedAt
+		}
+
+		if updateErr := s.repo.UpdatePasswordCredentials(ctx, userID, failedAttempts, lockedUntil); updateErr != nil {
+			return nil, updateErr
+		}
+
+		if lockedUntil != nil {
+			return nil, ErrAccountLocked
+		}
+
 		return nil, ErrInvalidCredentials
 	}
 
-	newHash, err := bcrypt.GenerateFromPassword([]byte(req.NewPassword), bcrypt.DefaultCost)
+	newHash, err := bcrypt.GenerateFromPassword([]byte(req.NewPassword), passwordHashingCost)
 	if err != nil {
 		return nil, err
 	}

@@ -4,6 +4,7 @@
 !.env.example
 
 # Compiled binary
+bin/
 .server
 *.exe
 *.out

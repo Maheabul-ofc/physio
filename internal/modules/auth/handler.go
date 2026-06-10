@@ -293,14 +293,18 @@ func jsonFieldName(req any, structFieldName string) string {
 }
 
 func getClientIP(r *http.Request) string {
+	// If behind a trusted reverse proxy, the proxy appends the real client IP to the end.
+	// We take the rightmost IP, as the leftmost can be easily spoofed by the client.
 	forwardedFor := r.Header.Get("X-Forwarded-For")
 	if forwardedFor != "" {
 		parts := strings.Split(forwardedFor, ",")
 		if len(parts) > 0 {
-			return strings.TrimSpace(parts[0])
+			return strings.TrimSpace(parts[len(parts)-1])
 		}
 	}
 
+	// Note: X-Real-IP is only safe if your reverse proxy strictly overwrites it.
+	// Otherwise, it can also be spoofed.
 	realIP := strings.TrimSpace(r.Header.Get("X-Real-IP"))
 	if realIP != "" {
 		return realIP
