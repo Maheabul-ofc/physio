@@ -65,6 +65,14 @@ func (tm *TokenManager) GenerateAccessToken(
 		},
 	}
 
+	// SECURITY NOTE:
+	// This token manager currently uses HMAC-SHA256 (symmetric cryptography).
+	// For monolith setups, this is appropriate and simple.
+	// If the system grows and splits into multiple independent microservices,
+	// consider migrating to RS256/ES256 (asymmetric cryptography).
+	// Under asymmetric signing, only the auth service will need the private key
+	// to sign tokens, while verifying services only need the public key to
+	// validate them, reducing the blast radius of a key compromise.
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 
 	tokenString, err := token.SignedString([]byte(tm.secretKey))

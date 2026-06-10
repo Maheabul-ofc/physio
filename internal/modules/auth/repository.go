@@ -81,12 +81,13 @@ type AuthChallenge struct {
 }
 
 type Session struct {
-	ID               string
-	UserID           string
-	RefreshTokenHash string
-	AuthStrength     string
-	ExpiresAt        time.Time
-	RevokedAt        *time.Time
+	ID                       string
+	UserID                   string
+	RefreshTokenHash         string
+	PreviousRefreshTokenHash *string
+	AuthStrength             string
+	ExpiresAt                time.Time
+	RevokedAt                *time.Time
 }
 
 type repositoryImpl struct {
@@ -772,11 +773,12 @@ func (r *repositoryImpl) GetSessionByRefreshHash(ctx context.Context, refreshHas
 			id,
 			user_id,
 			refresh_token_hash,
+			previous_refresh_token_hash,
 			auth_strength,
 			expires_at,
 			revoked_at
 		FROM user_sessions
-		WHERE refresh_token_hash = $1
+		WHERE refresh_token_hash = $1 OR previous_refresh_token_hash = $1
 	`
 
 	var session Session
@@ -785,6 +787,7 @@ func (r *repositoryImpl) GetSessionByRefreshHash(ctx context.Context, refreshHas
 		&session.ID,
 		&session.UserID,
 		&session.RefreshTokenHash,
+		&session.PreviousRefreshTokenHash,
 		&session.AuthStrength,
 		&session.ExpiresAt,
 		&session.RevokedAt,
@@ -807,6 +810,7 @@ func (r *repositoryImpl) GetSessionByID(ctx context.Context, id string) (*Sessio
 			id,
 			user_id,
 			refresh_token_hash,
+			previous_refresh_token_hash,
 			auth_strength,
 			expires_at,
 			revoked_at
@@ -820,6 +824,7 @@ func (r *repositoryImpl) GetSessionByID(ctx context.Context, id string) (*Sessio
 		&session.ID,
 		&session.UserID,
 		&session.RefreshTokenHash,
+		&session.PreviousRefreshTokenHash,
 		&session.AuthStrength,
 		&session.ExpiresAt,
 		&session.RevokedAt,
@@ -840,6 +845,7 @@ func (r *repositoryImpl) UpdateSession(ctx context.Context, id, newRefreshHash s
 	query := `
 		UPDATE user_sessions
 		SET
+			previous_refresh_token_hash = refresh_token_hash,
 			refresh_token_hash = $1,
 			expires_at = $2,
 			last_used_at = NOW(),
