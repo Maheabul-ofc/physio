@@ -16,13 +16,13 @@ import (
 const (
 	otpProviderMSG91 = "MSG91"
 
-	otpPurposeLogin    = "LOGIN"
-	otpPurposeAdmin2FA = "ADMIN_2FA"
+	otpPurposeLogin    = "login"
+	otpPurposeAdmin2FA = "admin_2fa"
 
-	otpStatusSent     = "SENT"
-	otpStatusVerified = "VERIFIED"
-	otpStatusExpired  = "EXPIRED"
-	otpStatusFailed   = "FAILED"
+	otpStatusSent     = "sent"
+	otpStatusVerified = "verified"
+	otpStatusExpired  = "expired"
+	otpStatusFailed   = "failed"
 
 	challengeTypeAdminLogin2FA = "ADMIN_LOGIN_2FA"
 

@@ -131,7 +131,7 @@ func (r *repositoryImpl) CreateOTPAttempt(
 			ip_address,
 			device_id
 		)
-		VALUES ($1, $2, $3, $4, 'SENT', $5, $6, $7)
+		VALUES ($1, $2, $3, $4, 'sent', $5, $6, $7)
 		RETURNING id
 	`
 
