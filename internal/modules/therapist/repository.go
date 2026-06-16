@@ -16,7 +16,9 @@ type TherapistRepository interface {
 	GetBalanceByTherapistID(ctx context.Context, therapistID string) (decimal.Decimal, error)
 	GetProfileByUserID(ctx context.Context, userID string) (*TherapistProfile, error)
 	UpsertProfile(ctx context.Context, userID string, req *UpdateTherapistProfileRequest) (*TherapistProfile, error)
-	SubmitProfile(ctx context.Context, userID string) error
+	SubmitProfile(ctx context.Context, userID string, note string) error
+	GetAvailability(ctx context.Context, userID string) ([]TherapistAvailabilityWindow, error)
+	ReplaceAvailability(ctx context.Context, userID string, windows []AvailabilityWindowDto) error
 	GetByUserID(ctx context.Context, userID string) (*Therapist, error)
 	Approve(ctx context.Context, userID string) error
 	Reject(ctx context.Context, userID string, reason *string) error
@@ -221,13 +223,137 @@ func (r *therapistRepositoryImpl) UpsertProfile(ctx context.Context, userID stri
 	return r.GetProfileByUserID(ctx, userID)
 }
 
-func (r *therapistRepositoryImpl) SubmitProfile(ctx context.Context, userID string) error {
-	_, err := r.db.Exec(ctx, `
+
+func (r *therapistRepositoryImpl) SubmitProfile(ctx context.Context, userID string, note string) error {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	var p struct {
+		ID               string
+		OnboardingStatus string
+	}
+	err = tx.QueryRow(ctx, `
+		SELECT id, onboarding_status
+		FROM therapist_profiles 
+		WHERE user_id = $1
+	`, userID).Scan(&p.ID, &p.OnboardingStatus)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrTherapistNotFound
+		}
+		return err
+	}
+
+	if p.OnboardingStatus != string(OnboardingStatusProfileIncomplete) &&
+		p.OnboardingStatus != string(OnboardingStatusRejected) &&
+		p.OnboardingStatus != string(OnboardingStatusPendingReReview) {
+		return errors.New("cannot submit profile in current state")
+	}
+
+	reviewType := "initial_review"
+	if p.OnboardingStatus == string(OnboardingStatusPendingReReview) {
+		reviewType = "re_review"
+	}
+
+	_, err = tx.Exec(ctx, `
 		UPDATE therapist_profiles 
 		SET onboarding_status = 'pending_review', updated_at = NOW() 
-		WHERE user_id = $1 AND onboarding_status IN ('profile_incomplete', 'rejected')
-	`, userID)
-	return err
+		WHERE id = $1
+	`, p.ID)
+	if err != nil {
+		return err
+	}
+
+	var reviewNote *string
+	if note != "" {
+		reviewNote = &note
+	}
+
+	_, err = tx.Exec(ctx, `
+		INSERT INTO therapist_onboarding_reviews (
+			therapist_profile_id, review_type, status, submitted_at, review_note, created_at, updated_at
+		) VALUES (
+			$1, $2, 'pending', NOW(), $3, NOW(), NOW()
+		)
+	`, p.ID, reviewType, reviewNote)
+
+	if err != nil {
+		return err
+	}
+
+	return tx.Commit(ctx)
+}
+
+func (r *therapistRepositoryImpl) GetAvailability(ctx context.Context, userID string) ([]TherapistAvailabilityWindow, error) {
+	var p struct{ ID string }
+	err := r.db.QueryRow(ctx, "SELECT id FROM therapist_profiles WHERE user_id = $1", userID).Scan(&p.ID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrTherapistNotFound
+		}
+		return nil, err
+	}
+
+	rows, err := r.db.Query(ctx, `
+		SELECT id, therapist_profile_id, day_of_week, start_time::text, end_time::text, is_active, created_at, updated_at
+		FROM therapist_availability_windows
+		WHERE therapist_profile_id = $1 AND is_active = true
+		ORDER BY day_of_week, start_time
+	`, p.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var windows []TherapistAvailabilityWindow
+	for rows.Next() {
+		var w TherapistAvailabilityWindow
+		if err := rows.Scan(&w.ID, &w.TherapistProfileID, &w.DayOfWeek, &w.StartTime, &w.EndTime, &w.IsActive, &w.CreatedAt, &w.UpdatedAt); err != nil {
+			return nil, err
+		}
+		windows = append(windows, w)
+	}
+	return windows, nil
+}
+
+func (r *therapistRepositoryImpl) ReplaceAvailability(ctx context.Context, userID string, windows []AvailabilityWindowDto) error {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	var p struct{ ID string }
+	err = tx.QueryRow(ctx, "SELECT id FROM therapist_profiles WHERE user_id = $1", userID).Scan(&p.ID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrTherapistNotFound
+		}
+		return err
+	}
+
+	_, err = tx.Exec(ctx, "DELETE FROM therapist_availability_windows WHERE therapist_profile_id = $1", p.ID)
+	if err != nil {
+		return err
+	}
+
+	for _, w := range windows {
+		_, err = tx.Exec(ctx, `
+			INSERT INTO therapist_availability_windows (
+				therapist_profile_id, day_of_week, start_time, end_time, is_active, created_at, updated_at
+			) VALUES (
+				$1, $2, $3::time, $4::time, true, NOW(), NOW()
+			)
+		`, p.ID, w.DayOfWeek, w.StartTime, w.EndTime)
+		if err != nil {
+			return err
+		}
+	}
+
+	return tx.Commit(ctx)
 }
 
 func (r *therapistRepositoryImpl) GetByUserID(ctx context.Context, userID string) (*Therapist, error) {
@@ -258,16 +384,18 @@ func (r *therapistRepositoryImpl) GetByUserID(ctx context.Context, userID string
 }
 
 func (r *therapistRepositoryImpl) Approve(ctx context.Context, userID string) error {
+	// Always set operational_status = active on approval (first approval or re-review).
+	// Exception: if already suspended, keep it suspended (admin must unsuspend explicitly).
 	_, err := r.db.Exec(ctx, `
 		UPDATE therapist_profiles 
 		SET 
-			operational_status = CASE 
-				WHEN onboarding_status = 'pending_re_review' THEN 'active'
-				ELSE operational_status
+			operational_status = CASE
+				WHEN operational_status = 'suspended' THEN 'suspended'
+				ELSE 'active'
 			END,
-			onboarding_status = 'approved', 
+			onboarding_status = 'approved',
 			approved_at = NOW(),
-			updated_at = NOW() 
+			updated_at = NOW()
 		WHERE user_id = $1
 	`, userID)
 	return err
@@ -285,9 +413,9 @@ func (r *therapistRepositoryImpl) Reject(ctx context.Context, userID string, rea
 func (r *therapistRepositoryImpl) Suspend(ctx context.Context, userID string, reason *string) error {
 	_, err := r.db.Exec(ctx, `
 		UPDATE therapist_profiles 
-		SET operational_status = 'suspended', updated_at = NOW() 
+		SET operational_status = 'suspended', rejection_reason = $2, updated_at = NOW() 
 		WHERE user_id = $1
-	`, userID)
+	`, userID, reason)
 	return err
 }
 
@@ -368,22 +496,25 @@ func (r *therapistRepositoryImpl) GetOnboardingStatusData(ctx context.Context, u
 	}
 
 	// Check if required documents are uploaded using therapist_documents
+	// Mandatory types per LLD §8: government_id, qualification_certificate, profile_photo
+	// professional_registration_certificate is "if applicable" so excluded from hard gate
 	var mandDocCount int
 	err = r.db.QueryRow(ctx, `
 		SELECT COUNT(DISTINCT document_type)
 		FROM therapist_documents
 		WHERE therapist_profile_id = $1 
-		  AND verification_status IN ('submitted', 'PENDING')
-		  AND document_type IN ('government_id', 'qualification_certificate')
-		  AND is_active = TRUE
+		  AND status = 'submitted'
+		  AND document_type IN ('government_id', 'qualification_certificate', 'profile_photo')
 	`, p.ID).Scan(&mandDocCount)
 	if err != nil {
 		return nil, err
 	}
-	hasRequiredDocuments := (mandDocCount == 2)
+	hasRequiredDocuments := (mandDocCount == 3)
 
-	// Calculate state machine
-	isSubmittableStatus := (p.OnboardingStatus == string(OnboardingStatusProfileIncomplete) || p.OnboardingStatus == string(OnboardingStatusRejected))
+	// Calculate state machine — include pending_re_review so re-review therapists can submit
+	isSubmittableStatus := (p.OnboardingStatus == string(OnboardingStatusProfileIncomplete) ||
+		p.OnboardingStatus == string(OnboardingStatusRejected) ||
+		p.OnboardingStatus == string(OnboardingStatusPendingReReview))
 	canSubmitForReview := isSubmittableStatus && p.IsProfileComplete && hasTherapyTypes && hasRequiredDocuments && hasAvailability
 	nextStep := CalculateNextStep(OnboardingStatus(p.OnboardingStatus), p.IsProfileComplete, hasTherapyTypes, hasRequiredDocuments, hasAvailability)
 
@@ -562,17 +693,15 @@ func (r *therapistRepositoryImpl) AddDocument(ctx context.Context, profileID str
 		INSERT INTO therapist_documents (
 			therapist_profile_id, uploaded_file_id, document_type,
 			document_number, issuing_authority, issued_date, expiry_date,
-			verification_status, is_active, uploaded_at, created_at, updated_at,
-			file_name, file_url, file_size
+			status, uploaded_at, created_at, updated_at
 		) VALUES (
 			$1, $2, $3,
 			$4, $5, $6, $7,
-			'submitted', TRUE, NOW(), NOW(), NOW(),
-			'', '', 0
+			'submitted', NOW(), NOW(), NOW()
 		)
 		RETURNING id, therapist_profile_id, uploaded_file_id, document_type,
 		          document_number, issuing_authority, issued_date, expiry_date,
-		          verification_status, uploaded_at, created_at, updated_at
+		          status, uploaded_at, created_at, updated_at
 	`,
 		profileID, req.UploadedFileID, req.DocumentType,
 		req.DocumentNumber, req.IssuingAuthority, issuedDate, expiryDate,
@@ -603,15 +732,15 @@ func (r *therapistRepositoryImpl) AddDocument(ctx context.Context, profileID str
 	return &doc, nil
 }
 
-// ListDocuments returns all active documents for a therapist profile.
+// ListDocuments returns all non-replaced/removed documents for a therapist profile.
 func (r *therapistRepositoryImpl) ListDocuments(ctx context.Context, profileID string) ([]*TherapistDocument, error) {
 	rows, err := r.db.Query(ctx, `
 		SELECT id, therapist_profile_id, uploaded_file_id, document_type,
 		       document_number, issuing_authority, issued_date, expiry_date,
-		       verification_status, uploaded_at, created_at, updated_at
+		       status, uploaded_at, created_at, updated_at
 		FROM therapist_documents
 		WHERE therapist_profile_id = $1
-		  AND is_active = TRUE
+		  AND status = 'submitted'
 		ORDER BY uploaded_at DESC
 	`, profileID)
 	if err != nil {
@@ -644,9 +773,9 @@ func (r *therapistRepositoryImpl) GetDocumentByID(ctx context.Context, documentI
 	err := r.db.QueryRow(ctx, `
 		SELECT id, therapist_profile_id, uploaded_file_id, document_type,
 		       document_number, issuing_authority, issued_date, expiry_date,
-		       verification_status, uploaded_at, created_at, updated_at
+		       status, uploaded_at, created_at, updated_at
 		FROM therapist_documents
-		WHERE id = $1 AND is_active = TRUE
+		WHERE id = $1 AND status != 'removed'
 	`, documentID).Scan(
 		&doc.ID, &doc.TherapistProfileID, &doc.UploadedFileID, &doc.DocumentType,
 		&doc.DocumentNumber, &doc.IssuingAuthority, &doc.IssuedDate, &doc.ExpiryDate,
@@ -673,9 +802,9 @@ func (r *therapistRepositoryImpl) ReplaceDocument(ctx context.Context, documentI
 	// Fetch old document details
 	var old TherapistDocument
 	err = tx.QueryRow(ctx, `
-		SELECT id, therapist_profile_id, document_type, verification_status
+		SELECT id, therapist_profile_id, document_type, status
 		FROM therapist_documents
-		WHERE id = $1 AND is_active = TRUE
+		WHERE id = $1 AND status = 'submitted'
 	`, documentID).Scan(&old.ID, &old.TherapistProfileID, &old.DocumentType, &old.Status)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -687,7 +816,7 @@ func (r *therapistRepositoryImpl) ReplaceDocument(ctx context.Context, documentI
 	// Mark old document as replaced
 	_, err = tx.Exec(ctx, `
 		UPDATE therapist_documents
-		SET verification_status = 'replaced', is_active = FALSE, updated_at = NOW()
+		SET status = 'replaced', updated_at = NOW()
 		WHERE id = $1
 	`, documentID)
 	if err != nil {
@@ -699,16 +828,14 @@ func (r *therapistRepositoryImpl) ReplaceDocument(ctx context.Context, documentI
 	err = tx.QueryRow(ctx, `
 		INSERT INTO therapist_documents (
 			therapist_profile_id, uploaded_file_id, document_type,
-			verification_status, is_active, uploaded_at, created_at, updated_at,
-			file_name, file_url, file_size
+			status, uploaded_at, created_at, updated_at
 		) VALUES (
 			$1, $2, $3,
-			'submitted', TRUE, NOW(), NOW(), NOW(),
-			'', '', 0
+			'submitted', NOW(), NOW(), NOW()
 		)
 		RETURNING id, therapist_profile_id, uploaded_file_id, document_type,
 		          document_number, issuing_authority, issued_date, expiry_date,
-		          verification_status, uploaded_at, created_at, updated_at
+		          status, uploaded_at, created_at, updated_at
 	`, old.TherapistProfileID, newUploadedFileID, old.DocumentType,
 	).Scan(
 		&newDoc.ID, &newDoc.TherapistProfileID, &newDoc.UploadedFileID, &newDoc.DocumentType,

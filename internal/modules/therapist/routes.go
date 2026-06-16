@@ -16,7 +16,6 @@ func RegisterRoutes(r chi.Router, h *TherapistHandler, auth func(http.Handler) h
 
 		// Onboarding status
 		r.Get("/onboarding/status", h.GetOnboardingStatus)
-		r.Post("/onboarding/submit", h.SubmitProfile)
 
 		// Profile
 		r.Get("/profile", h.GetProfile)
@@ -33,6 +32,9 @@ func RegisterRoutes(r chi.Router, h *TherapistHandler, auth func(http.Handler) h
 			r.Get("/", h.ListDocuments)
 			r.Patch("/{document_id}/replace", h.ReplaceDocument)
 		})
+		r.Get("/availability", h.GetAvailability)
+		r.Put("/availability", h.UpdateAvailability)
+		r.Post("/onboarding/submit", h.SubmitOnboarding)
 	})
 
 	// Admin routes under /api/v1/therapists/admin

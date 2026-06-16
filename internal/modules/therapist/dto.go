@@ -120,3 +120,28 @@ type ReplaceDocumentResponse struct {
 	DocumentType string `json:"document_type"`
 	Status       string `json:"status"`
 }
+
+type AvailabilityWindowDto struct {
+	DayOfWeek int    `json:"day_of_week" validate:"gte=0,lte=6"`
+	StartTime string `json:"start_time" validate:"required"`
+	EndTime   string `json:"end_time" validate:"required"`
+}
+
+type UpdateAvailabilityRequest struct {
+	AvailabilityWindows []AvailabilityWindowDto `json:"availability_windows" validate:"required,min=1"`
+}
+
+type UpdateAvailabilityResponse struct {
+	AvailabilityCount int    `json:"availability_count"`
+	NextStep          string `json:"next_step"`
+}
+
+type SubmitOnboardingRequest struct {
+	SubmissionNote string `json:"submission_note"`
+}
+
+type SubmitOnboardingResponse struct {
+	OnboardingStatus string    `json:"onboarding_status"`
+	SubmittedAt      time.Time `json:"submitted_at"`
+	Message          string    `json:"message"`
+}

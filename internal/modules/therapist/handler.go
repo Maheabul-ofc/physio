@@ -89,7 +89,7 @@ func (h *TherapistHandler) SubmitProfile(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	err = h.svc.SubmitProfile(r.Context(), authUser.UserID)
+	res, err := h.svc.SubmitOnboarding(r.Context(), authUser.UserID, &SubmitOnboardingRequest{})
 	if err != nil {
 		response.Error(w, err)
 		return
@@ -97,8 +97,78 @@ func (h *TherapistHandler) SubmitProfile(w http.ResponseWriter, r *http.Request)
 
 	response.OK(w, map[string]string{
 		"message": "profile submitted successfully for review",
-		"status":  "pending_review",
+		"status":  res.OnboardingStatus,
 	}, "Profile submitted successfully")
+}
+
+func (h *TherapistHandler) GetAvailability(w http.ResponseWriter, r *http.Request) {
+	authUser, err := commonauth.RequireAuthUserFromRequest(r)
+	if err != nil {
+		response.Error(w, apperrors.Unauthorized(""))
+		return
+	}
+
+	windows, err := h.svc.GetAvailability(r.Context(), authUser.UserID)
+	if err != nil {
+		response.Error(w, err)
+		return
+	}
+
+	if windows == nil {
+		windows = []TherapistAvailabilityWindow{}
+	}
+
+	response.OK(w, map[string]interface{}{
+		"availability_windows": windows,
+	}, "Availability retrieved successfully")
+}
+
+func (h *TherapistHandler) UpdateAvailability(w http.ResponseWriter, r *http.Request) {
+	authUser, err := commonauth.RequireAuthUserFromRequest(r)
+	if err != nil {
+		response.Error(w, apperrors.Unauthorized(""))
+		return
+	}
+
+	var req UpdateAvailabilityRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		response.Error(w, apperrors.BadRequest("invalid request body"))
+		return
+	}
+
+	if err := h.validate.Struct(&req); err != nil {
+		response.Error(w, apperrors.ValidationError(err.Error()))
+		return
+	}
+
+	res, err := h.svc.UpdateAvailability(r.Context(), authUser.UserID, &req)
+	if err != nil {
+		response.Error(w, err)
+		return
+	}
+
+	response.OK(w, res, "Availability updated successfully")
+}
+
+func (h *TherapistHandler) SubmitOnboarding(w http.ResponseWriter, r *http.Request) {
+	authUser, err := commonauth.RequireAuthUserFromRequest(r)
+	if err != nil {
+		response.Error(w, apperrors.Unauthorized(""))
+		return
+	}
+
+	var req SubmitOnboardingRequest
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&req)
+	}
+
+	res, err := h.svc.SubmitOnboarding(r.Context(), authUser.UserID, &req)
+	if err != nil {
+		response.Error(w, err)
+		return
+	}
+
+	response.OK(w, res, "Profile submitted successfully")
 }
 
 func (h *TherapistHandler) AdminGetProfile(w http.ResponseWriter, r *http.Request) {
@@ -167,6 +237,11 @@ func (h *TherapistHandler) AdminReject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if err := h.validate.Struct(&req); err != nil {
+		response.Error(w, apperrors.ValidationError(err.Error()))
+		return
+	}
+
 	if err := h.svc.Reject(r.Context(), userID, req.Reason); err != nil {
 		response.Error(w, err)
 		return
@@ -185,6 +260,11 @@ func (h *TherapistHandler) AdminSuspend(w http.ResponseWriter, r *http.Request) 
 	var req AdminSuspendTherapistRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		response.Error(w, apperrors.BadRequest("invalid request body"))
+		return
+	}
+
+	if err := h.validate.Struct(&req); err != nil {
+		response.Error(w, apperrors.ValidationError(err.Error()))
 		return
 	}
 
