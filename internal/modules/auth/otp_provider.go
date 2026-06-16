@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 )
@@ -211,32 +212,35 @@ func safeBodyPreview(body []byte) string {
 	return string(body[:maxPreview]) + "..."
 }
 
-// Mock provider for local development.
+// mock provider for local development.
 // Never use this in production.
-type MockOTPProvider struct {
-	ValidOTP string
+type mockOTPProvider struct {
+	validOTP string
 }
 
-func NewMockOTPProvider(validOTP string) *MockOTPProvider {
+func NewMockOTPProvider(validOTP string) OTPProvider {
+	if strings.ToLower(os.Getenv("APP_ENV")) == "production" {
+		panic("mock OTP provider is not allowed in production environment")
+	}
 	validOTP = strings.TrimSpace(validOTP)
 	if validOTP == "" {
 		validOTP = "123456"
 	}
 
-	return &MockOTPProvider{
-		ValidOTP: validOTP,
+	return &mockOTPProvider{
+		validOTP: validOTP,
 	}
 }
 
-func (m *MockOTPProvider) SendOTP(ctx context.Context, phoneE164 string, templateID string) (string, error) {
+func (m *mockOTPProvider) SendOTP(ctx context.Context, phoneE164 string, templateID string) (string, error) {
 	return "mock_request_id", nil
 }
 
-func (m *MockOTPProvider) VerifyOTP(
+func (m *mockOTPProvider) VerifyOTP(
 	ctx context.Context,
 	phoneE164 string,
 	otpCode string,
 	providerRequestID string,
 ) (bool, error) {
-	return strings.TrimSpace(otpCode) == m.ValidOTP, nil
+	return strings.TrimSpace(otpCode) == m.validOTP, nil
 }

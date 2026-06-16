@@ -50,6 +50,13 @@ func main() {
 		otpProvider = auth.NewMockOTPProvider("123456")
 	}
 
+	// Startup check: ensure that mock OTP provider is not wired up in production
+	if cfg.App.Env == "production" {
+		if _, ok := otpProvider.(*auth.MSG91Provider); !ok {
+			log.Fatalf("Fatal: mock OTP provider is not allowed in production environment")
+		}
+	}
+
 	// Initialize Rate Limiter (noop for now — swap with Redis-backed when ready)
 	rateLimiter := auth.NewNoopRateLimiter()
 

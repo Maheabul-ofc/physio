@@ -20,6 +20,7 @@ type Repository interface {
 	GetUserRolesAndPermissions(ctx context.Context, userID string) ([]string, []string, error)
 
 	CreateUser(ctx context.Context, phoneCountryCode, phoneNumber, phoneE164, primaryRole string) (*User, error)
+	AssignRole(ctx context.Context, userID, roleName string) error
 	UpdateUserLogin(ctx context.Context, userID string) error
 
 	GetPasswordCredentials(ctx context.Context, userID string) (*PasswordCredentials, error)
@@ -80,12 +81,13 @@ type AuthChallenge struct {
 }
 
 type Session struct {
-	ID               string
-	UserID           string
-	RefreshTokenHash string
-	AuthStrength     string
-	ExpiresAt        time.Time
-	RevokedAt        *time.Time
+	ID                       string
+	UserID                   string
+	RefreshTokenHash         string
+	PreviousRefreshTokenHash *string
+	AuthStrength             string
+	ExpiresAt                time.Time
+	RevokedAt                *time.Time
 }
 
 type repositoryImpl struct {
@@ -129,7 +131,7 @@ func (r *repositoryImpl) CreateOTPAttempt(
 			ip_address,
 			device_id
 		)
-		VALUES ($1, $2, $3, $4, 'SENT', $5, $6, $7)
+		VALUES ($1, $2, $3, $4, 'sent', $5, $6, $7)
 		RETURNING id
 	`
 
@@ -356,7 +358,7 @@ func (r *repositoryImpl) GetUserByID(ctx context.Context, id string) (*User, err
 
 func (r *repositoryImpl) getUserRoles(ctx context.Context, userID string) ([]string, error) {
 	query := `
-		SELECT r.name
+		SELECT r.code
 		FROM roles r
 		JOIN user_roles ur ON r.id = ur.role_id
 		WHERE ur.user_id = $1
@@ -389,7 +391,7 @@ func (r *repositoryImpl) getUserRoles(ctx context.Context, userID string) ([]str
 
 func (r *repositoryImpl) GetUserRolesAndPermissions(ctx context.Context, userID string) ([]string, []string, error) {
 	roleQuery := `
-		SELECT DISTINCT r.name
+		SELECT DISTINCT r.code
 		FROM roles r
 		JOIN user_roles ur ON r.id = ur.role_id
 		WHERE ur.user_id = $1
@@ -485,7 +487,7 @@ func (r *repositoryImpl) CreateUser(
 			INSERT INTO user_roles (user_id, role_id)
 			SELECT $1, id
 			FROM roles
-			WHERE name = $2
+			WHERE code = $2
 		`
 
 		cmdTag, err := tx.Exec(ctx, roleQuery, userID, primaryRole)
@@ -505,6 +507,33 @@ func (r *repositoryImpl) CreateUser(
 	}
 
 	return r.GetUserByID(ctx, userID)
+}
+
+func (r *repositoryImpl) AssignRole(ctx context.Context, userID, roleName string) error {
+	roleQuery := `
+		INSERT INTO user_roles (user_id, role_id)
+		SELECT $1, id
+		FROM roles
+		WHERE code = $2
+		ON CONFLICT (user_id, role_id) DO NOTHING
+	`
+
+	cmdTag, err := r.db.Exec(ctx, roleQuery, userID, roleName)
+	if err != nil {
+		return err
+	}
+
+	if cmdTag.RowsAffected() == 0 {
+		// Either they already have the role, or the role doesn't exist
+		// To distinguish, we check if the role exists
+		var roleID string
+		err = r.db.QueryRow(ctx, "SELECT id::text FROM roles WHERE code = $1", roleName).Scan(&roleID)
+		if err != nil {
+			return ErrRoleNotAllowed
+		}
+	}
+
+	return nil
 }
 
 func (r *repositoryImpl) UpdateUserLogin(ctx context.Context, userID string) error {
@@ -744,11 +773,12 @@ func (r *repositoryImpl) GetSessionByRefreshHash(ctx context.Context, refreshHas
 			id,
 			user_id,
 			refresh_token_hash,
+			previous_refresh_token_hash,
 			auth_strength,
 			expires_at,
 			revoked_at
 		FROM user_sessions
-		WHERE refresh_token_hash = $1
+		WHERE refresh_token_hash = $1 OR previous_refresh_token_hash = $1
 	`
 
 	var session Session
@@ -757,6 +787,7 @@ func (r *repositoryImpl) GetSessionByRefreshHash(ctx context.Context, refreshHas
 		&session.ID,
 		&session.UserID,
 		&session.RefreshTokenHash,
+		&session.PreviousRefreshTokenHash,
 		&session.AuthStrength,
 		&session.ExpiresAt,
 		&session.RevokedAt,
@@ -779,6 +810,7 @@ func (r *repositoryImpl) GetSessionByID(ctx context.Context, id string) (*Sessio
 			id,
 			user_id,
 			refresh_token_hash,
+			previous_refresh_token_hash,
 			auth_strength,
 			expires_at,
 			revoked_at
@@ -792,6 +824,7 @@ func (r *repositoryImpl) GetSessionByID(ctx context.Context, id string) (*Sessio
 		&session.ID,
 		&session.UserID,
 		&session.RefreshTokenHash,
+		&session.PreviousRefreshTokenHash,
 		&session.AuthStrength,
 		&session.ExpiresAt,
 		&session.RevokedAt,
@@ -812,9 +845,10 @@ func (r *repositoryImpl) UpdateSession(ctx context.Context, id, newRefreshHash s
 	query := `
 		UPDATE user_sessions
 		SET
+			previous_refresh_token_hash = refresh_token_hash,
 			refresh_token_hash = $1,
 			expires_at = $2,
-			last_seen_at = NOW(),
+			last_used_at = NOW(),
 			updated_at = NOW()
 		WHERE id = $3
 			AND revoked_at IS NULL

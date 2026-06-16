@@ -1223,8 +1223,10 @@ func (r *therapistRepositoryImpl) GetOnboardingStatusData(ctx context.Context, u
 	}
 	hasRequiredDocuments := (mandDocCount == 3)
 
-	// Calculate state machine
-	isSubmittableStatus := (p.OnboardingStatus == string(OnboardingStatusProfileIncomplete) || p.OnboardingStatus == string(OnboardingStatusRejected))
+	// Calculate state machine — include pending_re_review so re-review therapists can submit
+	isSubmittableStatus := (p.OnboardingStatus == string(OnboardingStatusProfileIncomplete) ||
+		p.OnboardingStatus == string(OnboardingStatusRejected) ||
+		p.OnboardingStatus == string(OnboardingStatusPendingReReview))
 	canSubmitForReview := isSubmittableStatus && p.IsProfileComplete && hasTherapyTypes && hasRequiredDocuments && hasAvailability
 	nextStep := CalculateNextStep(OnboardingStatus(p.OnboardingStatus), p.IsProfileComplete, hasTherapyTypes, hasRequiredDocuments, hasAvailability)
 
@@ -1403,17 +1405,15 @@ func (r *therapistRepositoryImpl) AddDocument(ctx context.Context, profileID str
 		INSERT INTO therapist_documents (
 			therapist_profile_id, uploaded_file_id, document_type,
 			document_number, issuing_authority, issued_date, expiry_date,
-			verification_status, is_active, uploaded_at, created_at, updated_at,
-			file_name, file_url, file_size
+			status, uploaded_at, created_at, updated_at
 		) VALUES (
 			$1, $2, $3,
 			$4, $5, $6, $7,
-			'submitted', TRUE, NOW(), NOW(), NOW(),
-			'', '', 0
+			'submitted', NOW(), NOW(), NOW()
 		)
 		RETURNING id, therapist_profile_id, uploaded_file_id, document_type,
 		          document_number, issuing_authority, issued_date, expiry_date,
-		          verification_status, uploaded_at, created_at, updated_at
+		          status, uploaded_at, created_at, updated_at
 	`,
 		profileID, req.UploadedFileID, req.DocumentType,
 		req.DocumentNumber, req.IssuingAuthority, issuedDate, expiryDate,
@@ -1444,15 +1444,15 @@ func (r *therapistRepositoryImpl) AddDocument(ctx context.Context, profileID str
 	return &doc, nil
 }
 
-// ListDocuments returns all active documents for a therapist profile.
+// ListDocuments returns all non-replaced/removed documents for a therapist profile.
 func (r *therapistRepositoryImpl) ListDocuments(ctx context.Context, profileID string) ([]*TherapistDocument, error) {
 	rows, err := r.db.Query(ctx, `
 		SELECT id, therapist_profile_id, uploaded_file_id, document_type,
 		       document_number, issuing_authority, issued_date, expiry_date,
-		       verification_status, uploaded_at, created_at, updated_at
+		       status, uploaded_at, created_at, updated_at
 		FROM therapist_documents
 		WHERE therapist_profile_id = $1
-		  AND is_active = TRUE
+		  AND status = 'submitted'
 		ORDER BY uploaded_at DESC
 	`, profileID)
 	if err != nil {
@@ -1485,9 +1485,9 @@ func (r *therapistRepositoryImpl) GetDocumentByID(ctx context.Context, documentI
 	err := r.db.QueryRow(ctx, `
 		SELECT id, therapist_profile_id, uploaded_file_id, document_type,
 		       document_number, issuing_authority, issued_date, expiry_date,
-		       verification_status, uploaded_at, created_at, updated_at
+		       status, uploaded_at, created_at, updated_at
 		FROM therapist_documents
-		WHERE id = $1 AND is_active = TRUE
+		WHERE id = $1 AND status != 'removed'
 	`, documentID).Scan(
 		&doc.ID, &doc.TherapistProfileID, &doc.UploadedFileID, &doc.DocumentType,
 		&doc.DocumentNumber, &doc.IssuingAuthority, &doc.IssuedDate, &doc.ExpiryDate,
@@ -1514,9 +1514,9 @@ func (r *therapistRepositoryImpl) ReplaceDocument(ctx context.Context, documentI
 	// Fetch old document details
 	var old TherapistDocument
 	err = tx.QueryRow(ctx, `
-		SELECT id, therapist_profile_id, document_type, verification_status
+		SELECT id, therapist_profile_id, document_type, status
 		FROM therapist_documents
-		WHERE id = $1 AND is_active = TRUE
+		WHERE id = $1 AND status = 'submitted'
 	`, documentID).Scan(&old.ID, &old.TherapistProfileID, &old.DocumentType, &old.Status)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -1528,7 +1528,7 @@ func (r *therapistRepositoryImpl) ReplaceDocument(ctx context.Context, documentI
 	// Mark old document as replaced
 	_, err = tx.Exec(ctx, `
 		UPDATE therapist_documents
-		SET verification_status = 'replaced', is_active = FALSE, updated_at = NOW()
+		SET status = 'replaced', updated_at = NOW()
 		WHERE id = $1
 	`, documentID)
 	if err != nil {
@@ -1540,16 +1540,14 @@ func (r *therapistRepositoryImpl) ReplaceDocument(ctx context.Context, documentI
 	err = tx.QueryRow(ctx, `
 		INSERT INTO therapist_documents (
 			therapist_profile_id, uploaded_file_id, document_type,
-			verification_status, is_active, uploaded_at, created_at, updated_at,
-			file_name, file_url, file_size
+			status, uploaded_at, created_at, updated_at
 		) VALUES (
 			$1, $2, $3,
-			'submitted', TRUE, NOW(), NOW(), NOW(),
-			'', '', 0
+			'submitted', NOW(), NOW(), NOW()
 		)
 		RETURNING id, therapist_profile_id, uploaded_file_id, document_type,
 		          document_number, issuing_authority, issued_date, expiry_date,
-		          verification_status, uploaded_at, created_at, updated_at
+		          status, uploaded_at, created_at, updated_at
 	`, old.TherapistProfileID, newUploadedFileID, old.DocumentType,
 	).Scan(
 		&newDoc.ID, &newDoc.TherapistProfileID, &newDoc.UploadedFileID, &newDoc.DocumentType,
