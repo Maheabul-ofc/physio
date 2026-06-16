@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	commonauth "github.com/elvis902/physio-backend/internal/common/auth"
 	"github.com/elvis902/physio-backend/internal/logger"
 	"github.com/shopspring/decimal"
 	"go.uber.org/zap"
@@ -17,10 +18,15 @@ type TherapistService interface {
 	GetAvailability(ctx context.Context, userID string) ([]TherapistAvailabilityWindow, error)
 	UpdateAvailability(ctx context.Context, userID string, req *UpdateAvailabilityRequest) (*UpdateAvailabilityResponse, error)
 	GetTherapist(ctx context.Context, userID string) (*Therapist, error)
-	AdminUpdateTherapistProfile(ctx context.Context, userID string, req *AdminUpdateTherapistRequest) (*Therapist, error)
-	Approve(ctx context.Context, userID string) error
-	Reject(ctx context.Context, userID string, reason string) error
-	Suspend(ctx context.Context, userID string, reason string) error
+	AdminListTherapists(ctx context.Context, filters *AdminListTherapistsFilters) (*AdminListTherapistsResponse, error)
+	AdminGetTherapistByProfileID(ctx context.Context, profileID string) (*AdminTherapistDetailResponse, error)
+	AdminApproveByProfileID(ctx context.Context, profileID string, adminUserID string, reviewNote string) (*AdminApproveTherapistResponse, error)
+	AdminRejectByProfileID(ctx context.Context, profileID string, adminUserID string, reason string) (*AdminRejectTherapistResponse, error)
+	AdminRequestResubmissionByProfileID(ctx context.Context, profileID string, adminUserID string, reason string) (*AdminRequestResubmissionResponse, error)
+	AdminUpdateOperationalStatus(ctx context.Context, profileID string, req *AdminUpdateOperationalStatusRequest, authUser *commonauth.AuthUser) (*AdminUpdateOperationalStatusResponse, error)
+	AdminGetTherapistReviewHistory(ctx context.Context, profileID string) (*AdminTherapistReviewHistoryResponse, error)
+	AdminGetTherapistStatusHistory(ctx context.Context, profileID string) (*AdminTherapistStatusHistoryResponse, error)
+
 	GetOnboardingStatus(ctx context.Context, userID string) (*OnboardingStatusResponseData, error)
 	UpdateTherapyTypes(ctx context.Context, userID string, req *UpdateTherapyTypesRequest) (*UpdateTherapyTypesResponse, error)
 
@@ -152,25 +158,84 @@ func (s *therapistService) GetTherapist(ctx context.Context, userID string) (*Th
 	return s.repo.GetByUserID(ctx, userID)
 }
 
-func (s *therapistService) AdminUpdateTherapistProfile(ctx context.Context, userID string, req *AdminUpdateTherapistRequest) (*Therapist, error) {
-	logger.Info("Admin updating therapist profile", zap.String("userID", userID))
-	return s.repo.AdminUpdate(ctx, userID, req)
+func (s *therapistService) AdminListTherapists(ctx context.Context, filters *AdminListTherapistsFilters) (*AdminListTherapistsResponse, error) {
+	if filters.Page < 1 {
+		filters.Page = 1
+	}
+	if filters.PageSize < 1 || filters.PageSize > 100 {
+		filters.PageSize = 20
+	}
+
+	logger.Info("Admin fetching therapists list", zap.Int("page", filters.Page), zap.Int("pageSize", filters.PageSize))
+
+	items, total, err := s.repo.AdminListTherapists(ctx, filters)
+	if err != nil {
+		return nil, err
+	}
+
+	if items == nil {
+		items = []AdminTherapistListItem{}
+	}
+
+	return &AdminListTherapistsResponse{
+		Items: items,
+		Pagination: AdminListTherapistsPagination{
+			Page:     filters.Page,
+			PageSize: filters.PageSize,
+			Total:    total,
+		},
+	}, nil
 }
 
-func (s *therapistService) Approve(ctx context.Context, userID string) error {
-	logger.Info("Admin approving therapist", zap.String("userID", userID))
-	return s.repo.Approve(ctx, userID)
+func (s *therapistService) AdminGetTherapistByProfileID(ctx context.Context, profileID string) (*AdminTherapistDetailResponse, error) {
+	logger.Info("Admin fetching therapist by profile ID", zap.String("profileID", profileID))
+	return s.repo.AdminGetTherapistByProfileID(ctx, profileID)
 }
 
-func (s *therapistService) Reject(ctx context.Context, userID string, reason string) error {
-	logger.Info("Admin rejecting therapist", zap.String("userID", userID), zap.String("reason", reason))
-	return s.repo.Reject(ctx, userID, &reason)
+func (s *therapistService) AdminApproveByProfileID(ctx context.Context, profileID string, adminUserID string, reviewNote string) (*AdminApproveTherapistResponse, error) {
+	logger.Info("Admin approving therapist profile", zap.String("profileID", profileID), zap.String("adminUserID", adminUserID))
+	return s.repo.AdminApproveByProfileID(ctx, profileID, adminUserID, reviewNote)
 }
 
-func (s *therapistService) Suspend(ctx context.Context, userID string, reason string) error {
-	logger.Info("Admin suspending therapist", zap.String("userID", userID), zap.String("reason", reason))
-	return s.repo.Suspend(ctx, userID, &reason)
+func (s *therapistService) AdminRejectByProfileID(ctx context.Context, profileID string, adminUserID string, reason string) (*AdminRejectTherapistResponse, error) {
+	logger.Info("Admin rejecting therapist profile", zap.String("profileID", profileID), zap.String("adminUserID", adminUserID), zap.String("reason", reason))
+	return s.repo.AdminRejectByProfileID(ctx, profileID, adminUserID, reason)
 }
+
+func (s *therapistService) AdminRequestResubmissionByProfileID(ctx context.Context, profileID string, adminUserID string, reason string) (*AdminRequestResubmissionResponse, error) {
+	logger.Info("Admin requesting resubmission for therapist profile", zap.String("profileID", profileID), zap.String("adminUserID", adminUserID), zap.String("reason", reason))
+	return s.repo.AdminRequestResubmissionByProfileID(ctx, profileID, adminUserID, reason)
+}
+
+func (s *therapistService) AdminUpdateOperationalStatus(ctx context.Context, profileID string, req *AdminUpdateOperationalStatusRequest, authUser *commonauth.AuthUser) (*AdminUpdateOperationalStatusResponse, error) {
+	logger.Info("Admin updating therapist operational status", zap.String("profileID", profileID), zap.String("newStatus", req.Status), zap.String("adminUserID", authUser.UserID))
+	isSuperAdmin := authUser.HasRole(commonauth.RoleSuperAdmin)
+	return s.repo.AdminUpdateOperationalStatus(ctx, profileID, req.Status, req.Reason, authUser.UserID, isSuperAdmin)
+}
+
+func (s *therapistService) AdminGetTherapistReviewHistory(ctx context.Context, profileID string) (*AdminTherapistReviewHistoryResponse, error) {
+	reviews, err := s.repo.AdminGetTherapistReviewHistory(ctx, profileID)
+	if err != nil {
+		return nil, err
+	}
+
+	return &AdminTherapistReviewHistoryResponse{
+		Reviews: reviews,
+	}, nil
+}
+
+func (s *therapistService) AdminGetTherapistStatusHistory(ctx context.Context, profileID string) (*AdminTherapistStatusHistoryResponse, error) {
+	history, err := s.repo.AdminGetTherapistStatusHistory(ctx, profileID)
+	if err != nil {
+		return nil, err
+	}
+
+	return &AdminTherapistStatusHistoryResponse{
+		History: history,
+	}, nil
+}
+
+
 
 func (s *therapistService) GetOnboardingStatus(ctx context.Context, userID string) (*OnboardingStatusResponseData, error) {
 	logger.Info("Fetching onboarding status", zap.String("userID", userID))
@@ -319,8 +384,7 @@ func (s *therapistService) ReplaceDocument(ctx context.Context, userID, document
 
 	// If therapist is approved and document type is critical → trigger pending re-review
 	if profile.OnboardingStatus == OnboardingStatusApproved && CriticalDocumentTypes[oldDoc.DocumentType] {
-		pendingStatus := "pending_re_review"
-		if _, err := s.repo.AdminUpdate(ctx, userID, &AdminUpdateTherapistRequest{Status: &pendingStatus}); err != nil {
+		if err := s.repo.SetPendingReReview(ctx, profile.ID, "Critical document replaced"); err != nil {
 			logger.Error("Failed to set pending_re_review status after critical document replace", zap.Error(err))
 		}
 	}

@@ -49,15 +49,21 @@ func RegisterRoutes(r chi.Router, h *TherapistHandler, auth func(http.Handler) h
 			r.Post("/profile/me", h.UpdateProfile)
 			r.Post("/profile/submit", h.SubmitProfile)
 		})
+		// Admin routes will be mounted separately
+	})
 
-		// Admin routes
-		r.Route("/admin", func(r chi.Router) {
-			r.Use(commonmiddleware.RequireRole(commonauth.RoleAdmin))
-			r.Get("/profiles/{userId}", h.AdminGetProfile)
-			r.Patch("/profiles/{userId}", h.AdminUpdateProfileDetails)
-			r.Post("/profiles/{userId}/approve", h.AdminApprove)
-			r.Post("/profiles/{userId}/reject", h.AdminReject)
-			r.Post("/profiles/{userId}/suspend", h.AdminSuspend)
-		})
+	// Admin routes
+	r.Route("/admin/therapists", func(r chi.Router) {
+		r.Use(auth)
+		r.Use(commonmiddleware.RequireRole(commonauth.RoleAdmin))
+
+		r.Get("/", h.AdminListTherapists)
+		r.Get("/{therapist_profile_id}", h.AdminGetTherapistByProfileID)
+		r.Post("/{therapist_profile_id}/approve", h.AdminApproveByProfileID)
+		r.Post("/{therapist_profile_id}/reject", h.AdminRejectByProfileID)
+		r.Post("/{therapist_profile_id}/request-resubmission", h.AdminRequestResubmissionByProfileID)
+		r.Patch("/{therapist_profile_id}/operational-status", h.AdminUpdateOperationalStatus)
+		r.Get("/{therapist_profile_id}/reviews", h.AdminGetTherapistReviewHistory)
+		r.Get("/{therapist_profile_id}/status-history", h.AdminGetTherapistStatusHistory)
 	})
 }
