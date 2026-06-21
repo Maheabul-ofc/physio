@@ -29,66 +29,64 @@ var ValidFileCategories = map[FileCategory]bool{
 	FileCategoryOther:                         true,
 }
 
-// EntityType identifies what kind of entity the file belongs to.
-type EntityType string
-
-const (
-	EntityTypeUser          EntityType = "USER"
-	EntityTypePatient       EntityType = "PATIENT"
-	EntityTypeTherapist     EntityType = "THERAPIST"
-	EntityTypeBooking       EntityType = "BOOKING"
-	EntityTypeTreatmentPlan EntityType = "TREATMENT_PLAN"
-	EntityTypeSession       EntityType = "SESSION"
-	EntityTypeAdmin         EntityType = "ADMIN"
-)
-
-// ValidEntityTypes is the set of all valid entity types.
-var ValidEntityTypes = map[EntityType]bool{
-	EntityTypeUser:          true,
-	EntityTypePatient:       true,
-	EntityTypeTherapist:     true,
-	EntityTypeBooking:       true,
-	EntityTypeTreatmentPlan: true,
-	EntityTypeSession:       true,
-	EntityTypeAdmin:         true,
-}
-
 // FileStatus represents the lifecycle state of an uploaded file.
+// Values match the DB CHECK constraint on uploaded_files.status.
 type FileStatus string
 
 const (
-	FileStatusActive   FileStatus = "ACTIVE"
-	FileStatusReplaced FileStatus = "REPLACED"
-	FileStatusDeleted  FileStatus = "DELETED"
-	FileStatusFailed   FileStatus = "FAILED"
+	FileStatusUploaded FileStatus = "uploaded"
+	FileStatusVerified FileStatus = "verified"
+	FileStatusRejected FileStatus = "rejected"
+	FileStatusDeleted  FileStatus = "deleted"
 )
 
-// ─── Domain Models ───────────────────────────────────────────────────────────
+// AccessScope represents the visibility scope of an uploaded file.
+type AccessScope string
 
-// FileUpload maps to the file_uploads table.
-type FileUpload struct {
+const (
+	AccessScopePrivate  AccessScope = "private"
+	AccessScopeAdminOnly AccessScope = "admin_only"
+	AccessScopePublic   AccessScope = "public"
+)
+
+// ─── Domain Model ─────────────────────────────────────────────────────────────
+
+// UploadedFile maps to the uploaded_files table in the database.
+// Column mapping (code field → DB column):
+//   ID                → id
+//   UploadedByUserID  → uploaded_by_user_id
+//   OwnerUserID       → owner_user_id
+//   FileCategory      → file_category
+//   StorageProvider   → storage_provider
+//   BucketName        → bucket_name
+//   ObjectKey         → object_key
+//   OriginalFilename  → original_filename
+//   MimeType          → mime_type
+//   SizeBytes         → size_bytes
+//   Checksum          → checksum
+//   AccessScope       → access_scope
+//   Status            → status
+//   Metadata          → metadata (JSONB, optional)
+//   CreatedAt         → created_at
+//   UpdatedAt         → updated_at
+type UploadedFile struct {
 	ID               string
+	UploadedByUserID string
 	OwnerUserID      string
-	EntityType       string
-	EntityID         *string
 	FileCategory     string
-	OriginalFileName string
-	StoredFileName   string
 	StorageProvider  string
 	BucketName       string
-	StorageKey       string
+	ObjectKey        string
+	OriginalFilename string
 	MimeType         string
-	FileExtension    string
 	SizeBytes        int64
-	ChecksumSHA256   *string
+	Checksum         *string
+	AccessScope      string
 	Status           string
-	UploadedBy       string
-	DeletedBy        *string
-	ReplacedByFileID *string
+	Metadata         *string // JSONB stored as string; nil if not set
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
-	DeletedAt        *time.Time
 }
 
-// MaxFileSize represents the 5MB limit for therapist documents.
-const MaxFileSize = 5 * 1024 * 1024 // 5MB limit
+// MaxFileSize represents the 5 MB limit for therapist documents.
+const MaxFileSize = 5 * 1024 * 1024 // 5 MB

@@ -25,6 +25,10 @@ func NewHandler(svc Service) *Handler {
 }
 
 // UploadFile handles general multipart file upload.
+//
+// Required form fields:
+//   - file         — the file binary
+//   - file_category — one of the valid FileCategory values
 func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 	authUser, err := commonauth.RequireAuthUserFromRequest(r)
 	if err != nil {
@@ -78,17 +82,14 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 	}
 	defer file.Close()
 
-	// Trim spaces and newlines from text fields to prevent validation failures
+	// file_category is the only required text field
 	category := strings.TrimSpace(r.FormValue("file_category"))
-	entityType := strings.TrimSpace(r.FormValue("entity_type"))
-	entityID := strings.TrimSpace(r.FormValue("entity_id"))
-
-	if category == "" || entityType == "" {
-		h.writeError(w, http.StatusBadRequest, "COMMON_VALIDATION_ERROR", "file_category and entity_type are required")
+	if category == "" {
+		h.writeError(w, http.StatusBadRequest, "COMMON_VALIDATION_ERROR", "file_category is required")
 		return
 	}
 
-	resp, err := h.svc.Upload(r.Context(), userID, role, file, header, category, entityType, entityID)
+	resp, err := h.svc.Upload(r.Context(), userID, role, file, header, category)
 	if err != nil {
 		h.handleError(w, err)
 		return
@@ -235,8 +236,6 @@ func (h *Handler) handleError(w http.ResponseWriter, err error) {
 		h.writeError(w, http.StatusBadRequest, "INVALID_FILE_TYPE", err.Error())
 	case errors.Is(err, ErrInvalidCategory):
 		h.writeError(w, http.StatusBadRequest, "INVALID_FILE_CATEGORY", err.Error())
-	case errors.Is(err, ErrInvalidEntityType):
-		h.writeError(w, http.StatusBadRequest, "INVALID_ENTITY_TYPE", err.Error())
 	case errors.Is(err, ErrPermissionDenied):
 		h.writeError(w, http.StatusForbidden, "FORBIDDEN", err.Error())
 	case errors.Is(err, ErrUploadFailed):

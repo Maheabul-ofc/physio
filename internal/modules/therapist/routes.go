@@ -55,7 +55,7 @@ func RegisterRoutes(r chi.Router, h *TherapistHandler, auth func(http.Handler) h
 	// Admin routes
 	r.Route("/admin/therapists", func(r chi.Router) {
 		r.Use(auth)
-		r.Use(commonmiddleware.RequireRole(commonauth.RoleAdmin))
+		r.Use(commonmiddleware.RequireRole(commonauth.RoleAdmin, commonauth.RoleSuperAdmin))
 
 		r.Get("/", h.AdminListTherapists)
 		r.Get("/{therapist_profile_id}", h.AdminGetTherapistByProfileID)

@@ -16,9 +16,6 @@ var (
 	// ErrInvalidCategory is returned when an unrecognised file category is provided.
 	ErrInvalidCategory = errors.New("invalid file category")
 
-	// ErrInvalidEntityType is returned when an unrecognised entity type is provided.
-	ErrInvalidEntityType = errors.New("invalid entity type")
-
 	// ErrPermissionDenied is returned when the user lacks access to the requested file.
 	ErrPermissionDenied = errors.New("permission denied")
 

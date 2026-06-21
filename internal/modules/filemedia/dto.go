@@ -7,19 +7,20 @@ import "time"
 
 // FileMetadataResponse is the standard response for upload, get-metadata,
 // and replace operations.
+// Fields map to the uploaded_files table columns.
 type FileMetadataResponse struct {
 	ID               string  `json:"id"`
-	OwnerUserID      string  `json:"ownerUserId"`
-	EntityType       string  `json:"entityType"`
-	EntityID         *string `json:"entityId"`
-	FileCategory     string  `json:"fileCategory"`
-	OriginalFileName string  `json:"originalFileName"`
-	MimeType         string  `json:"mimeType"`
-	FileExtension    string  `json:"fileExtension"`
-	SizeBytes        int64   `json:"sizeBytes"`
+	OwnerUserID      string  `json:"owner_user_id"`
+	UploadedByUserID string  `json:"uploaded_by_user_id"`
+	FileCategory     string  `json:"file_category"`
+	ObjectKey        string  `json:"object_key"`
+	OriginalFilename string  `json:"original_filename"`
+	MimeType         string  `json:"mime_type"`
+	SizeBytes        int64   `json:"size_bytes"`
+	Checksum         *string `json:"checksum,omitempty"`
+	AccessScope      string  `json:"access_scope"`
 	Status           string  `json:"status"`
-	UploadedBy       string  `json:"uploadedBy"`
-	CreatedAt        string  `json:"createdAt"`
+	CreatedAt        string  `json:"created_at"`
 }
 
 // DownloadURLResponse is returned by the generate-download-url endpoint.
@@ -30,20 +31,20 @@ type DownloadURLResponse struct {
 
 // ─── Mapper ──────────────────────────────────────────────────────────────────
 
-// toFileMetadataResponse converts a domain FileUpload to its API response DTO.
-func toFileMetadataResponse(f *FileUpload) *FileMetadataResponse {
+// toFileMetadataResponse converts a domain UploadedFile to its API response DTO.
+func toFileMetadataResponse(f *UploadedFile) *FileMetadataResponse {
 	return &FileMetadataResponse{
 		ID:               f.ID,
 		OwnerUserID:      f.OwnerUserID,
-		EntityType:       f.EntityType,
-		EntityID:         f.EntityID,
+		UploadedByUserID: f.UploadedByUserID,
 		FileCategory:     f.FileCategory,
-		OriginalFileName: f.OriginalFileName,
+		ObjectKey:        f.ObjectKey,
+		OriginalFilename: f.OriginalFilename,
 		MimeType:         f.MimeType,
-		FileExtension:    f.FileExtension,
 		SizeBytes:        f.SizeBytes,
+		Checksum:         f.Checksum,
+		AccessScope:      f.AccessScope,
 		Status:           f.Status,
-		UploadedBy:       f.UploadedBy,
 		CreatedAt:        f.CreatedAt.Format(time.RFC3339),
 	}
 }
