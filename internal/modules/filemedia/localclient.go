@@ -65,6 +65,9 @@ func (c *localClient) Delete(ctx context.Context, key string) error {
 	return nil
 }
 
+// ProviderName identifies this client as the local-filesystem backend.
+func (c *localClient) ProviderName() string { return "LOCAL" }
+
 // ─── Therapist Specialized LocalClient ───────────────────────────────────────
 
 type LocalClient struct {

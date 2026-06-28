@@ -82,7 +82,6 @@ func main() {
 		BucketName:           cfg.Storage.AWSBucketName,
 		Environment:          cfg.Storage.Environment,
 		PresignExpiryMinutes: cfg.Storage.PresignExpiryMinutes,
-		RetentionDays:        cfg.Storage.RetentionDays,
 	})
 	fileUploadHandler := fileupload.NewHandler(fileUploadService)
 

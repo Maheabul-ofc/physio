@@ -2,6 +2,7 @@ package therapist
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 
@@ -173,6 +174,9 @@ func (h *TherapistHandler) SubmitOnboarding(w http.ResponseWriter, r *http.Reque
 	response.OK(w, res, "Profile submitted successfully")
 }
 
+// maxPageSize is the upper limit for page_size query parameter on list endpoints.
+const maxPageSize = 100
+
 func (h *TherapistHandler) AdminListTherapists(w http.ResponseWriter, r *http.Request) {
 	// Issue 9: extract authUser for logging/auditing consistency (auth is already enforced by middleware)
 	authUser, _ := commonauth.RequireAuthUserFromRequest(r)
@@ -198,10 +202,23 @@ func (h *TherapistHandler) AdminListTherapists(w http.ResponseWriter, r *http.Re
 	if page < 1 {
 		page = 1
 	}
-	pageSize, _ := strconv.Atoi(r.URL.Query().Get("page_size"))
-	if pageSize < 1 || pageSize > 100 {
-		pageSize = 20
+
+	// TC-11-11: Explicitly reject invalid page_size values instead of silently defaulting.
+	pageSizeStr := r.URL.Query().Get("page_size")
+	pageSize := 20 // default
+	if pageSizeStr != "" {
+		var err error
+		pageSize, err = strconv.Atoi(pageSizeStr)
+		if err != nil || pageSize < 1 {
+			response.Error(w, apperrors.BadRequest("page_size must be a positive integer"))
+			return
+		}
+		if pageSize > maxPageSize {
+			response.Error(w, apperrors.BadRequest(fmt.Sprintf("page_size must not exceed %d", maxPageSize)))
+			return
+		}
 	}
+
 	filters.Page = page
 	filters.PageSize = pageSize
 

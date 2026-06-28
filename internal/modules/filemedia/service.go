@@ -21,7 +21,7 @@ import (
 // Service defines the contract for the file upload module.
 type Service interface {
 	// Upload validates, stores, and records a new file upload.
-	Upload(ctx context.Context, userID, role string, file multipart.File, header *multipart.FileHeader, category, entityType, entityID string) (*FileMetadataResponse, error)
+	Upload(ctx context.Context, userID, role string, file multipart.File, header *multipart.FileHeader, category string) (*FileMetadataResponse, error)
 
 	// GetMetadata returns metadata for a single file (access-controlled).
 	GetMetadata(ctx context.Context, userID, role, fileID string) (*FileMetadataResponse, error)
@@ -29,15 +29,11 @@ type Service interface {
 	// GenerateDownloadURL creates a pre-signed S3 URL (access-controlled).
 	GenerateDownloadURL(ctx context.Context, userID, role, fileID string) (*DownloadURLResponse, error)
 
-	// Replace marks the old file as REPLACED and uploads a new one.
+	// Replace marks the old file as 'deleted' and uploads a new one in its place.
 	Replace(ctx context.Context, userID, role, fileID string, file multipart.File, header *multipart.FileHeader) (*FileMetadataResponse, error)
 
-	// SoftDelete marks a file as DELETED (access-controlled).
+	// SoftDelete marks a file as 'deleted' (access-controlled).
 	SoftDelete(ctx context.Context, userID, role, fileID string) error
-
-	// CleanupExpired deletes S3 objects for files soft-deleted beyond retention.
-	// Returns the count of cleaned-up files.
-	CleanupExpired(ctx context.Context) (int, error)
 }
 
 // ServiceConfig holds configurable parameters for the service.
@@ -45,7 +41,6 @@ type ServiceConfig struct {
 	BucketName           string
 	Environment          string // "prod", "staging", "development"
 	PresignExpiryMinutes int
-	RetentionDays        int // days to keep soft-deleted files before S3 cleanup
 }
 
 type service struct {
@@ -64,23 +59,17 @@ func (s *service) Upload(
 	userID, role string,
 	file multipart.File,
 	header *multipart.FileHeader,
-	category, entityType, entityID string,
+	category string,
 ) (*FileMetadataResponse, error) {
 
-	log.Printf("[fileupload] upload initiated: userID=%s, category=%s, entityType=%s, fileName=%s",
-		userID, category, entityType, header.Filename,
+	log.Printf("[fileupload] upload initiated: userID=%s, category=%s, fileName=%s",
+		userID, category, header.Filename,
 	)
 
 	// Validate category
 	cat := FileCategory(category)
 	if !ValidFileCategories[cat] {
 		return nil, fmt.Errorf("%w: %s", ErrInvalidCategory, category)
-	}
-
-	// Validate entity type
-	et := EntityType(entityType)
-	if !ValidEntityTypes[et] {
-		return nil, fmt.Errorf("%w: %s", ErrInvalidEntityType, entityType)
 	}
 
 	// Validate role-category permissions
@@ -109,7 +98,8 @@ func (s *service) Upload(
 		ext = mimeToExtension(mimeType)
 	}
 	storedName := fileID + ext
-	storageKey := buildStorageKey(s.cfg.Environment, cat, entityType, entityID, storedName)
+	// Build S3 object key: env/category-folder/userID/filename
+	objectKey := buildObjectKey(s.cfg.Environment, cat, userID, storedName)
 
 	// Reset file reader position after MIME detection
 	if seeker, ok := file.(io.Seeker); ok {
@@ -122,8 +112,8 @@ func (s *service) Upload(
 	hasher := sha256.New()
 	tee := io.TeeReader(file, hasher)
 
-	// Upload to S3
-	if err := s.s3.Upload(ctx, storageKey, tee, header.Size, mimeType); err != nil {
+	// Upload to S3 / local storage
+	if err := s.s3.Upload(ctx, objectKey, tee, header.Size, mimeType); err != nil {
 		log.Printf("[fileupload] upload failed: userID=%s, fileID=%s, error=%v",
 			userID, fileID, err,
 		)
@@ -132,29 +122,21 @@ func (s *service) Upload(
 
 	checksum := fmt.Sprintf("%x", hasher.Sum(nil))
 
-	// Build DB record
-	entityIDPtr := &entityID
-	if entityID == "" {
-		entityIDPtr = nil
-	}
-
-	record := FileUpload{
+	// Build DB record — columns match uploaded_files exactly
+	record := UploadedFile{
 		ID:               fileID,
+		UploadedByUserID: userID,
 		OwnerUserID:      userID,
-		EntityType:       entityType,
-		EntityID:         entityIDPtr,
 		FileCategory:     category,
-		OriginalFileName: header.Filename,
-		StoredFileName:   storedName,
-		StorageProvider:  "S3",
+		StorageProvider:  s.s3.ProviderName(),
 		BucketName:       s.cfg.BucketName,
-		StorageKey:       storageKey,
+		ObjectKey:        objectKey,
+		OriginalFilename: header.Filename,
 		MimeType:         mimeType,
-		FileExtension:    ext,
 		SizeBytes:        header.Size,
-		ChecksumSHA256:   &checksum,
-		Status:           string(FileStatusActive),
-		UploadedBy:       userID,
+		Checksum:         &checksum,
+		AccessScope:      string(AccessScopePrivate),
+		Status:           string(FileStatusUploaded),
 	}
 
 	if err := s.repo.Create(ctx, record); err != nil {
@@ -207,7 +189,7 @@ func (s *service) GenerateDownloadURL(ctx context.Context, userID, role, fileID 
 	}
 
 	expiry := time.Duration(s.cfg.PresignExpiryMinutes) * time.Minute
-	url, err := s.s3.PresignDownload(ctx, f.StorageKey, expiry)
+	url, err := s.s3.PresignDownload(ctx, f.ObjectKey, expiry)
 	if err != nil {
 		return nil, fmt.Errorf("fileSvc.GenerateDownloadURL: %w", err)
 	}
@@ -240,18 +222,17 @@ func (s *service) Replace(
 		return nil, err
 	}
 
-	// Mark old file as REPLACED
-	if err := s.repo.UpdateStatus(ctx, fileID, FileStatusReplaced, nil, nil); err != nil {
+	// Mark old file as deleted
+	if err := s.repo.UpdateStatus(ctx, fileID, FileStatusDeleted); err != nil {
 		return nil, fmt.Errorf("fileSvc.Replace: mark old: %w", err)
 	}
 
-	log.Printf("[fileupload] file marked REPLACED: userID=%s, oldFileID=%s",
+	log.Printf("[fileupload] file marked deleted for replacement: userID=%s, oldFileID=%s",
 		userID, fileID,
 	)
 
-	// Upload new file with the same category and entity context
-	return s.Upload(ctx, userID, role, file, header,
-		existing.FileCategory, existing.EntityType, derefString(existing.EntityID))
+	// Upload new file with the same category
+	return s.Upload(ctx, userID, role, file, header, existing.FileCategory)
 }
 
 func (s *service) SoftDelete(ctx context.Context, userID, role, fileID string) error {
@@ -267,8 +248,7 @@ func (s *service) SoftDelete(ctx context.Context, userID, role, fileID string) e
 		return err
 	}
 
-	now := time.Now().UTC()
-	if err := s.repo.UpdateStatus(ctx, fileID, FileStatusDeleted, &userID, &now); err != nil {
+	if err := s.repo.UpdateStatus(ctx, fileID, FileStatusDeleted); err != nil {
 		return fmt.Errorf("fileSvc.SoftDelete: %w", err)
 	}
 
@@ -276,43 +256,6 @@ func (s *service) SoftDelete(ctx context.Context, userID, role, fileID string) e
 		userID, fileID,
 	)
 	return nil
-}
-
-func (s *service) CleanupExpired(ctx context.Context) (int, error) {
-	files, err := s.repo.ListExpiredDeleted(ctx, s.cfg.RetentionDays)
-	if err != nil {
-		return 0, fmt.Errorf("fileSvc.CleanupExpired: list: %w", err)
-	}
-
-	if len(files) == 0 {
-		return 0, nil
-	}
-
-	log.Printf("[fileupload] cleanup: found expired deleted files: count=%d", len(files))
-
-	cleaned := 0
-	for _, f := range files {
-		// Delete from S3
-		if err := s.s3.Delete(ctx, f.StorageKey); err != nil {
-			log.Printf("[fileupload] cleanup S3 delete failed: fileID=%s, key=%s, error=%v",
-				f.ID, f.StorageKey, err,
-			)
-			continue // skip this file, try others
-		}
-
-		// Hard-delete from DB
-		if err := s.repo.HardDelete(ctx, f.ID); err != nil {
-			log.Printf("[fileupload] cleanup DB hard-delete failed: fileID=%s, error=%v",
-				f.ID, err,
-			)
-			continue
-		}
-
-		cleaned++
-	}
-
-	log.Printf("[fileupload] cleanup completed: cleaned=%d, total=%d", cleaned, len(files))
-	return cleaned, nil
 }
 
 // ─── Access Control Helpers ──────────────────────────────────────────────────
@@ -350,14 +293,14 @@ func (s *service) checkUploadPermission(role string, category FileCategory) erro
 	return nil
 }
 
-func (s *service) checkReadPermission(userID, role string, f *FileUpload) error {
-	// Admins can access all files
-	if role == "ADMIN" {
+func (s *service) checkReadPermission(userID, role string, f *UploadedFile) error {
+	// Admins and super-admins can access all files
+	if role == "ADMIN" || role == "SUPER_ADMIN" {
 		return nil
 	}
 
 	// Owners can access their own files
-	if f.OwnerUserID == userID {
+	if f.OwnerUserID == userID || f.UploadedByUserID == userID {
 		return nil
 	}
 
@@ -369,14 +312,14 @@ func (s *service) checkReadPermission(userID, role string, f *FileUpload) error 
 	return fmt.Errorf("%w: you do not have access to this file", ErrPermissionDenied)
 }
 
-func (s *service) checkWritePermission(userID, role string, f *FileUpload) error {
-	// Admins can modify any file
-	if role == "ADMIN" {
+func (s *service) checkWritePermission(userID, role string, f *UploadedFile) error {
+	// Admins and super-admins can modify any file
+	if role == "ADMIN" || role == "SUPER_ADMIN" {
 		return nil
 	}
 
 	// Only the owner can modify their own file
-	if f.OwnerUserID == userID {
+	if f.OwnerUserID == userID || f.UploadedByUserID == userID {
 		return nil
 	}
 
@@ -385,7 +328,9 @@ func (s *service) checkWritePermission(userID, role string, f *FileUpload) error
 
 // ─── Utility Helpers ─────────────────────────────────────────────────────────
 
-func buildStorageKey(env string, category FileCategory, entityType, entityID, storedName string) string {
+// buildObjectKey constructs the S3/local object key path.
+// Format: env/category-folder/userID/filename
+func buildObjectKey(env string, category FileCategory, userID, storedName string) string {
 	var folder string
 	switch category {
 	case FileCategoryProfileImage:
@@ -399,13 +344,12 @@ func buildStorageKey(env string, category FileCategory, entityType, entityID, st
 	default:
 		folder = "other"
 	}
-
-	entityPart := strings.ToLower(entityType) + "s"
-	if entityID != "" {
-		return fmt.Sprintf("%s/%s/%s/%s/%s", env, folder, entityPart, entityID, storedName)
-	}
-	return fmt.Sprintf("%s/%s/%s/%s", env, folder, entityPart, storedName)
+	return fmt.Sprintf("%s/%s/%s/%s", env, folder, userID, storedName)
 }
+
+// s3ProviderName is kept as a thin wrapper for backward compatibility.
+// Prefer calling c.ProviderName() directly.
+// Deprecated: call c.ProviderName() directly.
 
 func detectMIMEType(file multipart.File, header *multipart.FileHeader) (string, error) {
 	ct := header.Header.Get("Content-Type")
@@ -449,11 +393,4 @@ func mimeToExtension(mimeType string) string {
 	default:
 		return ".bin"
 	}
-}
-
-func derefString(s *string) string {
-	if s == nil {
-		return ""
-	}
-	return *s
 }
