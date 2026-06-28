@@ -26,7 +26,7 @@ type FileMetadataResponse struct {
 // DownloadURLResponse is returned by the generate-download-url endpoint.
 type DownloadURLResponse struct {
 	URL       string `json:"url"`
-	ExpiresAt string `json:"expiresAt"`
+	ExpiresAt string `json:"expires_at"`
 }
 
 // ─── Mapper ──────────────────────────────────────────────────────────────────

@@ -13,6 +13,16 @@ import (
 	"github.com/shopspring/decimal"
 )
 
+// ─── Repository Sentinel Errors ───────────────────────────────────────────────
+// These are returned by the repository for known business-rule violations.
+// The service layer detects them with errors.Is() — never by string matching.
+var (
+	ErrRepoInvalidOnboardingStatus      = errors.New("invalid onboarding status for this action")
+	ErrRepoProfileIncompleteForApproval = errors.New("cannot approve: therapist profile is incomplete")
+	ErrRepoUnauthorizedStatusChange     = errors.New("only super admins can perform this status change")
+	ErrRepoSameOperationalStatus        = errors.New("therapist is already in the requested operational status")
+)
+
 type TherapistRepository interface {
 	GetBalanceByTherapistID(ctx context.Context, therapistID string) (decimal.Decimal, error)
 	GetProfileByUserID(ctx context.Context, userID string) (*TherapistProfile, error)
@@ -626,7 +636,7 @@ func (r *therapistRepositoryImpl) AdminApproveByProfileID(ctx context.Context, p
 	allowedForApprove := p.OnboardingStatus == string(OnboardingStatusPendingReview) ||
 		p.OnboardingStatus == string(OnboardingStatusPendingReReview)
 	if !allowedForApprove {
-		return nil, errors.New("therapist must be in pending_review or pending_re_review to be approved")
+		return nil, fmt.Errorf("%w: must be pending_review or pending_re_review", ErrRepoInvalidOnboardingStatus)
 	}
 
 	newOperationalStatus := p.OperationalStatus
@@ -725,7 +735,7 @@ func (r *therapistRepositoryImpl) AdminApproveByProfileID(ctx context.Context, p
 		preCheckFailed = true
 	}
 	if preCheckFailed {
-		return nil, errors.New("cannot approve: therapist profile is incomplete, missing required documents, therapy types, or availability windows")
+		return nil, fmt.Errorf("%w: missing required documents, therapy types, or availability windows", ErrRepoProfileIncompleteForApproval)
 	}
 
 	// Initialize commission balance row on first approval
@@ -812,7 +822,7 @@ func (r *therapistRepositoryImpl) AdminRejectByProfileID(ctx context.Context, pr
 	allowedForReject := p.OnboardingStatus == string(OnboardingStatusPendingReview) ||
 		p.OnboardingStatus == string(OnboardingStatusPendingReReview)
 	if !allowedForReject {
-		return nil, errors.New("therapist must be in pending_review or pending_re_review to be rejected")
+		return nil, fmt.Errorf("%w: must be pending_review or pending_re_review", ErrRepoInvalidOnboardingStatus)
 	}
 
 	var rejectedAt time.Time
@@ -903,7 +913,7 @@ func (r *therapistRepositoryImpl) AdminRequestResubmissionByProfileID(ctx contex
 	}
 
 	if p.OnboardingStatus != string(OnboardingStatusPendingReview) && p.OnboardingStatus != string(OnboardingStatusPendingReReview) {
-		return nil, errors.New("therapist must be pending review to request resubmission")
+		return nil, fmt.Errorf("%w: must be pending_review or pending_re_review", ErrRepoInvalidOnboardingStatus)
 	}
 
 	// Issue 3: LLD §11.8 recommends `rejected` status (not `profile_incomplete`) for simpler lifecycle
@@ -992,15 +1002,15 @@ func (r *therapistRepositoryImpl) AdminUpdateOperationalStatus(ctx context.Conte
 	}
 
 	if currentStatus == newStatus {
-		return nil, errors.New("therapist is already in the requested operational status")
+		return nil, fmt.Errorf("%w", ErrRepoSameOperationalStatus)
 	}
 
 	// Rule Check
 	if newStatus == string(OperationalStatusSuspended) && !isSuperAdmin {
-		return nil, errors.New("only super admins can suspend a therapist")
+		return nil, fmt.Errorf("%w: cannot suspend", ErrRepoUnauthorizedStatusChange)
 	}
 	if currentStatus == string(OperationalStatusSuspended) && !isSuperAdmin {
-		return nil, errors.New("only super admins can reactivate a suspended therapist")
+		return nil, fmt.Errorf("%w: cannot reactivate suspended therapist", ErrRepoUnauthorizedStatusChange)
 	}
 
 	_, err = tx.Exec(ctx, `

@@ -30,6 +30,10 @@ type S3Client interface {
 
 	// Delete removes an object from S3.
 	Delete(ctx context.Context, key string) error
+
+	// ProviderName returns a human-readable identifier for the storage backend
+	// (e.g. "S3" or "LOCAL"). Used when recording the storage_provider in the DB.
+	ProviderName() string
 }
 
 type s3client struct {
@@ -37,6 +41,9 @@ type s3client struct {
 	presign *s3.PresignClient
 	bucket  string
 }
+
+// ProviderName identifies this client as the real AWS S3 backend.
+func (c *s3client) ProviderName() string { return "S3" }
 
 // NewS3Client creates an S3Client configured with static credentials.
 func NewS3Client(region, bucket, accessKeyID, secretAccessKey string) (S3Client, error) {

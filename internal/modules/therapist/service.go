@@ -2,7 +2,7 @@ package therapist
 
 import (
 	"context"
-	"strings"
+	"errors"
 	"time"
 
 	commonauth "github.com/elvis902/physio-backend/internal/common/auth"
@@ -197,10 +197,10 @@ func (s *therapistService) AdminApproveByProfileID(ctx context.Context, profileI
 	logger.Info("Admin approving therapist profile", zap.String("profileID", profileID), zap.String("adminUserID", adminUserID))
 	res, err := s.repo.AdminApproveByProfileID(ctx, profileID, adminUserID, reviewNote)
 	if err != nil {
-		if strings.Contains(err.Error(), "pending_review or pending_re_review") {
+		if errors.Is(err, ErrRepoInvalidOnboardingStatus) {
 			return nil, ErrInvalidOnboardingStatus
 		}
-		if strings.Contains(err.Error(), "cannot approve: therapist profile is incomplete") {
+		if errors.Is(err, ErrRepoProfileIncompleteForApproval) {
 			return nil, ErrProfileIncompleteForApproval
 		}
 		return nil, err
@@ -212,7 +212,7 @@ func (s *therapistService) AdminRejectByProfileID(ctx context.Context, profileID
 	logger.Info("Admin rejecting therapist profile", zap.String("profileID", profileID), zap.String("adminUserID", adminUserID), zap.String("reason", reason))
 	res, err := s.repo.AdminRejectByProfileID(ctx, profileID, adminUserID, reason)
 	if err != nil {
-		if strings.Contains(err.Error(), "pending_review or pending_re_review") {
+		if errors.Is(err, ErrRepoInvalidOnboardingStatus) {
 			return nil, ErrInvalidOnboardingStatus
 		}
 		return nil, err
@@ -221,10 +221,10 @@ func (s *therapistService) AdminRejectByProfileID(ctx context.Context, profileID
 }
 
 func (s *therapistService) AdminRequestResubmissionByProfileID(ctx context.Context, profileID string, adminUserID string, reason string) (*AdminRequestResubmissionResponse, error) {
-	logger.Info("Admin requesting resubmission for therapist profile", zap.String("profileID", profileID), zap.String("adminUserID", adminUserID))
+	logger.Info("Admin requesting resubmission for therapist profile", zap.String("profileID", profileID), zap.String("adminUserID", adminUserID), zap.String("reason", reason))
 	res, err := s.repo.AdminRequestResubmissionByProfileID(ctx, profileID, adminUserID, reason)
 	if err != nil {
-		if strings.Contains(err.Error(), "pending review") {
+		if errors.Is(err, ErrRepoInvalidOnboardingStatus) {
 			return nil, ErrInvalidOnboardingStatus
 		}
 		return nil, err
@@ -237,10 +237,10 @@ func (s *therapistService) AdminUpdateOperationalStatus(ctx context.Context, pro
 	isSuperAdmin := authUser.HasRole(commonauth.RoleSuperAdmin)
 	res, err := s.repo.AdminUpdateOperationalStatus(ctx, profileID, req.Status, req.Reason, authUser.UserID, isSuperAdmin)
 	if err != nil {
-		if strings.Contains(err.Error(), "only super admins") {
+		if errors.Is(err, ErrRepoUnauthorizedStatusChange) {
 			return nil, ErrUnauthorizedStatusChange
 		}
-		if strings.Contains(err.Error(), "already in the requested operational status") {
+		if errors.Is(err, ErrRepoSameOperationalStatus) {
 			return nil, ErrSameOperationalStatus
 		}
 		return nil, err

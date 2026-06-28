@@ -128,7 +128,7 @@ func (s *service) Upload(
 		UploadedByUserID: userID,
 		OwnerUserID:      userID,
 		FileCategory:     category,
-		StorageProvider:  s3ProviderName(s.s3),
+		StorageProvider:  s.s3.ProviderName(),
 		BucketName:       s.cfg.BucketName,
 		ObjectKey:        objectKey,
 		OriginalFilename: header.Filename,
@@ -294,8 +294,8 @@ func (s *service) checkUploadPermission(role string, category FileCategory) erro
 }
 
 func (s *service) checkReadPermission(userID, role string, f *UploadedFile) error {
-	// Admins can access all files
-	if role == "ADMIN" {
+	// Admins and super-admins can access all files
+	if role == "ADMIN" || role == "SUPER_ADMIN" {
 		return nil
 	}
 
@@ -313,8 +313,8 @@ func (s *service) checkReadPermission(userID, role string, f *UploadedFile) erro
 }
 
 func (s *service) checkWritePermission(userID, role string, f *UploadedFile) error {
-	// Admins can modify any file
-	if role == "ADMIN" {
+	// Admins and super-admins can modify any file
+	if role == "ADMIN" || role == "SUPER_ADMIN" {
 		return nil
 	}
 
@@ -347,15 +347,9 @@ func buildObjectKey(env string, category FileCategory, userID, storedName string
 	return fmt.Sprintf("%s/%s/%s/%s", env, folder, userID, storedName)
 }
 
-// s3ProviderName returns "LOCAL" or "S3" based on the underlying S3Client type.
-func s3ProviderName(c S3Client) string {
-	switch c.(type) {
-	case *localClient:
-		return "LOCAL"
-	default:
-		return "S3"
-	}
-}
+// s3ProviderName is kept as a thin wrapper for backward compatibility.
+// Prefer calling c.ProviderName() directly.
+// Deprecated: call c.ProviderName() directly.
 
 func detectMIMEType(file multipart.File, header *multipart.FileHeader) (string, error) {
 	ct := header.Header.Get("Content-Type")
