@@ -23,3 +23,12 @@ vendor/
 .vscode/
 *.swp
 /uploads
+
+
+node_modules/
+dist/
+build/
+.zip
+.rar
+.mp4
+.exe
