@@ -13,6 +13,9 @@ import (
 	health "github.com/elvis902/physio-backend/internal/modules/health"
 	support "github.com/elvis902/physio-backend/internal/modules/support"
 	therapist "github.com/elvis902/physio-backend/internal/modules/therapist"
+	booking "github.com/elvis902/physio-backend/internal/modules/booking"
+	dashboard "github.com/elvis902/physio-backend/internal/modules/dashboard"
+	patient "github.com/elvis902/physio-backend/internal/modules/patient"
 )
 
 func main() {
@@ -41,6 +44,9 @@ func main() {
 	modularAuthRepo := auth.NewRepository(pool)
 	modularTherapistRepo := therapist.NewTherapistRepository(pool)
 	modularSupportRepo := support.NewSupportRepository(pool)
+	adminPatientRepo := patient.NewAdminRepository(pool)
+	adminBookingRepo := booking.NewAdminBookingRepository(pool)
+	adminDashboardRepo := dashboard.NewAdminRepository(pool)
 
 	// Initialize OTP Provider (use mock in development, MSG91 in production)
 	var otpProvider auth.OTPProvider
@@ -97,12 +103,18 @@ func main() {
 	)
 	modularTherapistService := therapist.NewTherapistService(modularTherapistRepo)
 	modularSupportService := support.NewSupportService(modularSupportRepo)
+	adminPatientService := patient.NewAdminService(adminPatientRepo)
+	adminBookingService := booking.NewAdminBookingService(adminBookingRepo)
+	adminDashboardService := dashboard.NewAdminService(adminDashboardRepo)
 
 	// Initialize Handlers
 	healthHandler := health.NewHealthHandler(pool)
 	modularAuthHandler := auth.NewHandler(modularAuthService)
 	modularTherapistHandler := therapist.NewTherapistHandler(modularTherapistService)
 	modularSupportHandler := support.NewSupportHandler(modularSupportService)
+	adminPatientHandler := patient.NewAdminHandler(adminPatientService)
+	adminBookingHandler := booking.NewAdminHandler(adminBookingService)
+	adminDashboardHandler := dashboard.NewAdminHandler(adminDashboardService)
 
 	// Initialize Router
 	r := app.NewRouter(&app.Dependencies{
@@ -110,6 +122,9 @@ func main() {
 		ModularAuthHandler:       modularAuthHandler,
 		ModularTherapistHandler:  modularTherapistHandler,
 		ModularSupportHandler:    modularSupportHandler,
+		AdminPatientHandler:      adminPatientHandler,
+		AdminBookingHandler:      adminBookingHandler,
+		AdminDashboardHandler:    adminDashboardHandler,
 		GeneralFileUploadHandler: fileUploadHandler,
 		TokenManager:             tokenManager,
 		AllowedOrigins:           strings.Join(cfg.HTTP.AllowedOrigins, ","),

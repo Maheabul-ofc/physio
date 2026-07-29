@@ -9,6 +9,9 @@ import (
 	health "github.com/elvis902/physio-backend/internal/modules/health"
 	support "github.com/elvis902/physio-backend/internal/modules/support"
 	therapist "github.com/elvis902/physio-backend/internal/modules/therapist"
+	booking "github.com/elvis902/physio-backend/internal/modules/booking"
+	dashboard "github.com/elvis902/physio-backend/internal/modules/dashboard"
+	patient "github.com/elvis902/physio-backend/internal/modules/patient"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -20,6 +23,9 @@ type Dependencies struct {
 	GeneralFileUploadHandler *fileupload.Handler
 	ModularTherapistHandler  *therapist.TherapistHandler
 	ModularSupportHandler    *support.SupportHandler
+	AdminPatientHandler      *patient.AdminHandler
+	AdminBookingHandler      *booking.AdminHandler
+	AdminDashboardHandler    *dashboard.AdminHandler
 	TokenManager             *auth.TokenManager
 	AllowedOrigins           string
 	LocalStorageDir          string
@@ -66,5 +72,10 @@ func RegisterRoutes(r *chi.Mux, deps *Dependencies) {
 			combinedAuthMiddleware,
 			deps.LocalStorageDir,
 		)
+
+		// Admin modules
+		dashboard.RegisterAdminRoutes(r, deps.AdminDashboardHandler, combinedAuthMiddleware)
+		patient.RegisterAdminRoutes(r, deps.AdminPatientHandler, combinedAuthMiddleware)
+		booking.RegisterAdminRoutes(r, deps.AdminBookingHandler, combinedAuthMiddleware)
 	})
 }
